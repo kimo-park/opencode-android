@@ -44,6 +44,12 @@ class ServerController(
     @Volatile
     private var desiredRunning: Boolean = false
 
+    /**
+     * Effective listen port. Seeded from config, refreshed from config on every
+     * user-initiated start()/restart(), and allowed to drift upward (bounded
+     * fallback) while the configured port stays occupied. Never written back to
+     * config: the user's setting survives fallbacks. status().port reports this.
+     */
     @Volatile
     private var currentPort: Int = config.port
 
@@ -165,6 +171,9 @@ class ServerController(
     private companion object {
         /** Give up with FAILED after this many consecutive retryable spawn failures. */
         const val MAX_CONSECUTIVE_SPAWN_FAILURES = 3
+
+        /** Port fallback: try at most this many ports above the configured one. */
+        const val MAX_PORT_FALLBACK = 10
     }
 
     /**
@@ -294,7 +303,8 @@ class ServerController(
                 break
             }
             if (httpUp(currentPort)) {
-                config.port = currentPort
+                // Deliberately NOT written back to config: currentPort may be a
+                // fallback port, and the user's configured port must survive it.
                 setState(ServerState.RUNNING)
                 appendLog("server up on port $currentPort")
                 return SpawnOutcome.OK
@@ -308,7 +318,8 @@ class ServerController(
         destroyProcess()
         if (fastExit) {
             lastError = "server exited immediately on port $currentPort"
-            if (currentPort - ServerConfig.DEFAULT_PORT < 10) {
+            // Fallback window is relative to the CONFIGURED port, at most +10.
+            if (currentPort - config.port < MAX_PORT_FALLBACK) {
                 appendLog("server exited immediately; trying next port")
                 currentPort += 1
             }

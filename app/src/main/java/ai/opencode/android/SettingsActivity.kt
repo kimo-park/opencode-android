@@ -75,6 +75,9 @@ class SettingsActivity : AppCompatActivity() {
         root.addView(labeledRow(getString(R.string.settings_port), portInput))
         root.addView(buttonRow(getString(R.string.settings_restart)) {
             config.port = portInput.text.toString().toIntOrNull() ?: ServerConfig.DEFAULT_PORT
+            // ServerConfig.port normalizes (1024..65535, else default); echo the
+            // effective value so the field never shows a port that was rejected.
+            portInput.setText(config.port.toString())
             OcServerService.start(this, OcServerService.ACTION_RESTART)
         })
 

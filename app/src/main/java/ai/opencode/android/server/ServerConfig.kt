@@ -17,8 +17,8 @@ class ServerConfig private constructor(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     var port: Int
-        get() = prefs.getInt(KEY_PORT, DEFAULT_PORT)
-        set(value) = prefs.edit().putInt(KEY_PORT, value).apply()
+        get() = normalizePort(prefs.getInt(KEY_PORT, DEFAULT_PORT))
+        set(value) = prefs.edit().putInt(KEY_PORT, normalizePort(value)).apply()
 
     var autoStart: Boolean
         get() = prefs.getBoolean(KEY_AUTOSTART, true)
@@ -53,6 +53,13 @@ class ServerConfig private constructor(context: Context) {
 
     companion object {
         const val DEFAULT_PORT = 4096
+
+        /**
+         * Pure, unit-tested: accepts 1024..65535; anything else (0, 80, 70000, a typo)
+         * falls back to [DEFAULT_PORT]. Applied on both write and read so a bad
+         * persisted value can never break spawning either.
+         */
+        fun normalizePort(raw: Int): Int = if (raw in 1024..65535) raw else DEFAULT_PORT
         private const val PREFS = "opencode-server"
         private const val KEY_PORT = "port"
         private const val KEY_AUTOSTART = "autostart"
