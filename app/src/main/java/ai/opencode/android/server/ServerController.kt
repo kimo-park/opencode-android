@@ -62,6 +62,9 @@ class ServerController(
 
     @Volatile
     private var monitor: Thread? = null
+
+    /** Single lock guarding start()/stop()/restart() and monitor-thread creation. */
+    private val lifecycleLock = Any()
     private val logRing = ArrayDeque<String>()
     private val logFile: File = File(context.filesDir, "logs/server.log").apply { parentFile?.mkdirs() }
 
@@ -96,33 +99,48 @@ class ServerController(
 
     fun logTail(limit: Int = 200): String = synchronized(logRing) { logRing.takeLast(limit).joinToString("\n") }
 
-    fun start() {
+    fun start() = synchronized(lifecycleLock) {
         consecutiveFailures = 0
         lastError = null
+        // Pick up config changes (e.g. a port set while stopped) — but never yank the
+        // port out from under a live server.
+        if (process == null) currentPort = config.port
         desiredRunning = true
-        // The monitor thread ends when desiredRunning drops to false (e.g. after a
-        // FAILED state); a terminated Thread cannot be started again, so recreate it
-        // whenever the old one is gone. This is what makes the Retry button work.
-        val existing = monitor
-        if (existing == null || !existing.isAlive) {
-            Thread({ monitorLoop() }, "oc-server-monitor").apply {
-                isDaemon = true
-                monitor = this
-                start()
-            }
-        }
+        ensureMonitorLocked()
     }
 
     fun stop() {
-        desiredRunning = false
-        destroyProcess()
+        synchronized(lifecycleLock) {
+            desiredRunning = false
+        }
         setState(ServerState.STOPPED)
+        // Teardown waits on the child (up to ~5s) and stop() is called from the
+        // service's main thread — never block there; kill on a short-lived thread.
+        destroyProcessAsync("stop")
     }
 
     fun restart() {
-        destroyProcess()
-        lastError = null
+        synchronized(lifecycleLock) {
+            // A user-initiated restart always starts fresh with the configured port.
+            currentPort = config.port
+            consecutiveFailures = 0
+            lastError = null
+            desiredRunning = false
+        }
         setState(ServerState.RESTARTING)
+        destroyProcessAsync("restart")
+        start()
+    }
+
+    /** Guarantees a live monitor thread; the caller must hold [lifecycleLock]. */
+    private fun ensureMonitorLocked() {
+        val existing = monitor
+        if (existing != null && existing.isAlive) return
+        Thread({ monitorLoop() }, "oc-server-monitor").apply {
+            isDaemon = true
+            monitor = this
+            start()
+        }
     }
 
     private fun setState(next: ServerState) {
@@ -170,9 +188,11 @@ class ServerController(
         while (desiredRunning) {
             val proc = process
             if (proc == null) {
-                val elapsed = System.currentTimeMillis() - lastSpawnAt
-                if (elapsed < backoffMs) {
-                    sleepQuiet(backoffMs - elapsed)
+                val spawnDueAt = lastSpawnAt + backoffMs
+                if (System.currentTimeMillis() < spawnDueAt) {
+                    // Sleep in short slices so stop()/start() take effect within ~0.4s
+                    // without needing to interrupt this thread.
+                    while (desiredRunning && System.currentTimeMillis() < spawnDueAt) sleepQuiet(400)
                     continue
                 }
                 lastSpawnAt = System.currentTimeMillis()
@@ -326,24 +346,40 @@ class ServerController(
         }
         val code = runCatching { proc.waitFor() }.getOrNull()
         appendLog("server process exited (code=$code)")
-        process = null
-        if (desiredRunning) {
-            setState(ServerState.RESTARTING)
-            onStatus(status())
-        } else {
-            setState(ServerState.STOPPED)
-            onStatus(status())
+        // Only touch shared state while THIS pump's process is still the current one:
+        // a stale pump must never clear (or transition state for) a newer spawn.
+        if (process === proc) {
+            process = null
+            if (desiredRunning) {
+                setState(ServerState.RESTARTING)
+                onStatus(status())
+            } else {
+                setState(ServerState.STOPPED)
+                onStatus(status())
+            }
         }
     }
 
+    /**
+     * Kills the current child process. Blocks up to ~5s (waitFor) — call only from a
+     * non-main thread (the monitor loop or a teardown thread); UI-facing paths use
+     * [destroyProcessAsync]. Note: kills the direct child only — Android's Process
+     * API offers no process-group kill, so grandchildren (e.g. spawned LSP servers)
+     * are reparented rather than signalled.
+     */
     private fun destroyProcess() {
-        process?.let { proc ->
-            runCatching { proc.destroy() }
-            runCatching {
-                if (!proc.waitFor(5, TimeUnit.SECONDS)) proc.destroyForcibly()
-            }
+        val proc = process ?: return
+        runCatching { proc.destroy() }
+        runCatching {
+            if (!proc.waitFor(5, TimeUnit.SECONDS)) proc.destroyForcibly()
         }
-        process = null
+        // Identity-guarded: never clear a process a newer spawn has installed.
+        if (process === proc) process = null
+    }
+
+    /** Runs [destroyProcess] on a short-lived daemon thread; safe from the main thread. */
+    private fun destroyProcessAsync(reason: String) {
+        Thread({ destroyProcess() }, "oc-server-teardown-$reason").apply { isDaemon = true }.start()
     }
 
     private fun appendLog(line: String) {
