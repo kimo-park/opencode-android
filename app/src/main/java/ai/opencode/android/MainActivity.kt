@@ -281,19 +281,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadUi() {
-        val port = config.port
+        // Use the controller's EFFECTIVE port: the server may have fallen back to a
+        // neighbouring one when the configured port was occupied, and the session
+        // cookie is per-port.
+        val port = OcServerService.controller(this)?.status()?.port ?: config.port
         runOnUiThread {
             // Pre-seed the session cookie (HMAC scheme ported from server/src/auth.ts)
-            // so the UI loads authenticated; ?auth_token= is a belt-and-braces fallback
-            // for WebView profiles that drop cookies.
+            // so the UI loads authenticated. This is the ONLY auth path: the URL must
+            // never carry credentials — a ?auth_token= query would leak the password
+            // into logcat, WebView history and the server's access log.
             CookieManager.getInstance().setCookie(
                 "http://127.0.0.1:$port/",
                 SessionCookie.cookieValue(config.password, port),
             )
             CookieManager.getInstance().flush()
-            val url = "http://127.0.0.1:$port/?${SessionCookie.authTokenQuery(config.password)}"
-            Logs.i("loading UI: $url")
-            webView.loadUrl(url)
+            webView.loadUrl("http://127.0.0.1:$port/")
         }
     }
 
