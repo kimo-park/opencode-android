@@ -69,6 +69,9 @@ done
 abi_for_bun() { case "$1" in arm64-v8a) echo aarch64 ;; x86_64) echo x64 ;; *) die "unsupported abi $1" ;; esac; }
 abi_for_rg() { case "$1" in arm64-v8a) echo aarch64-unknown-linux-musl ;; x86_64) echo x86_64-unknown-linux-musl ;; esac; }
 abi_for_pty() { case "$1" in arm64-v8a) echo arm64 ;; x86_64) echo x64 ;; esac; }
+# versions.env key suffixes per abi: "$1 rg_key" / "$1 pty_key"
+sha_key_rg() { case "$1" in arm64-v8a) echo RG_AARCH64_MUSL_SHA256 ;; x86_64) echo RG_X86_64_MUSL_SHA256 ;; *) die "unsupported abi $1" ;; esac; }
+sha_key_pty() { case "$1" in arm64-v8a) echo PTY_ARM64_MUSL_SHA256 ;; x86_64) echo PTY_X64_MUSL_SHA256 ;; *) die "unsupported abi $1" ;; esac; }
 
 fetch() { # fetch URL DEST — resumable, with sha256 verification against $2_SHA256 when set
   local url="$1" dest="$2" sha_var="$3"
@@ -151,10 +154,9 @@ stage_native() {
 
   # ripgrep (static musl). Version pinned in packages/core/src/ripgrep/binary.ts;
   # resolved via OPENCODE_RG_PATH (patches/0001) so the server never downloads it.
-  local rg_var="RG_${bun_arch^^}_MUSL_SHA256"
   local rg_url="https://github.com/BurntSushi/ripgrep/releases/download/${RG_VERSION}/ripgrep-${RG_VERSION}-${rg_arch}.tar.gz"
   local rg_tgz="$CACHE/ripgrep-${RG_VERSION}-${rg_arch}.tar.gz"
-  fetch "$rg_url" "$rg_tgz" "RG_${rg_arch^^}_MUSL_SHA256"
+  fetch "$rg_url" "$rg_tgz" "$(sha_key_rg "$abi")"
   log "extracting ripgrep ($abi)"
   rm -rf "$CACHE/rg-extract-$rg_arch" && mkdir -p "$CACHE/rg-extract-$rg_arch"
   tar -xzf "$rg_tgz" -C "$CACHE/rg-extract-$rg_arch"
@@ -171,7 +173,7 @@ stage_native() {
   local pty_ver_enc
   pty_ver_enc="$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$PTY_VERSION")"
   local pty_tgz="$CACHE/${pty_pkg//\//_}-${PTY_VERSION}.tgz"
-  fetch "https://registry.npmjs.org/${pty_pkg}/-/${pty_pkg##*/}-${pty_ver_enc}.tgz" "$pty_tgz" "PTY_${bun_arch^^}_MUSL_SHA256"
+  fetch "https://registry.npmjs.org/${pty_pkg}/-/${pty_pkg##*/}-${pty_ver_enc}.tgz" "$pty_tgz" "$(sha_key_pty "$abi")"
   log "extracting opencode-pty ($abi)"
   rm -rf "$CACHE/pty-extract-$pty_arch" && mkdir -p "$CACHE/pty-extract-$pty_arch"
   tar -xzf "$pty_tgz" -C "$CACHE/pty-extract-$pty_arch"
