@@ -54,12 +54,15 @@ class SessionCookieTest {
 
     @Test
     fun authTokenQueryIsBasicCredential() {
-        // btoa("opencode:secret") with URL-safe, unpadded, no-wrap encoding.
+        // btoa("opencode:secret") — standard alphabet, padded, no wrapping (the format
+        // the desktop shell sends and the format verified against the live server).
         val query = SessionCookie.authTokenQuery("secret")
         assertTrue(query.startsWith("auth_token="))
         val decoded = String(
-            java.util.Base64.getUrlDecoder().decode(query.removePrefix("auth_token=")),
+            java.util.Base64.getDecoder().decode(query.removePrefix("auth_token=")),
         )
         assertEquals("opencode:secret", decoded)
+        // GNU base64 cross-check: printf 'opencode:secret' | base64 -w0
+        assertEquals("auth_token=b3BlbmNvZGU6c2VjcmV0", query)
     }
 }
