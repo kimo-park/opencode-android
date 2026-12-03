@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
@@ -169,6 +170,32 @@ class MainActivity : AppCompatActivity() {
         }
         binding.webRoot.addView(webView)
 
+        // Small always-visible entry point to Server settings (port, shim toggle,
+        // password rotation, log tail). Sits above the WebView, below the boot
+        // overlay while the overlay is shown.
+        val settingsButton = TextView(this).apply {
+            text = getString(R.string.server_settings)
+            textSize = 12f
+            isClickable = true
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.oc_accent))
+            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.oc_background))
+            val padH = (12 * resources.displayMetrics.density).toInt()
+            val padV = (7 * resources.displayMetrics.density).toInt()
+            setPadding(padH, padV, padH, padV)
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END,
+            ).also {
+                it.topMargin = (8 * resources.displayMetrics.density).toInt()
+                it.marginEnd = (8 * resources.displayMetrics.density).toInt()
+            }
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
+            }
+        }
+        binding.webRoot.addView(settingsButton)
+
         binding.bootOverlayRetry.visibility = View.GONE
         binding.bootOverlayRetry.setOnClickListener { startServerIfNeeded(force = true) }
 
@@ -209,6 +236,9 @@ class MainActivity : AppCompatActivity() {
         if (force) {
             serverUp = false
             overlay.visibility = View.VISIBLE
+            // The overlay is webRoot's first child but the opaque WebView is added
+            // at runtime — raise the overlay so it is actually seen.
+            overlay.bringToFront()
             overlayText.text = getString(R.string.server_booting)
             binding.bootOverlayRetry.visibility = View.GONE
             binding.bootProgress.visibility = View.VISIBLE
@@ -235,6 +265,7 @@ class MainActivity : AppCompatActivity() {
             }
             ServerState.FAILED -> {
                 overlay.visibility = View.VISIBLE
+                overlay.bringToFront()
                 overlayText.text = getString(R.string.server_boot_failed) +
                     "\n" + (status.lastError ?: "")
                 binding.bootOverlayRetry.visibility = View.VISIBLE
@@ -242,6 +273,7 @@ class MainActivity : AppCompatActivity() {
             }
             else -> {
                 overlay.visibility = View.VISIBLE
+                overlay.bringToFront()
                 overlayText.text = getString(R.string.server_booting)
                 binding.webRoot.postDelayed({ watchServerStatus() }, 400)
             }
