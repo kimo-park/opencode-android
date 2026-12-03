@@ -64,7 +64,7 @@ class ServerController(
         val running = state == ServerState.RUNNING
         val current = process
         var pidValue: Long? = null
-        if (running && current != null) pidValue = current.pid().toLong()
+        if (running && current != null) pidValue = childPid(current)
         val url: String? = if (running) "http://127.0.0.1:$currentPort" else null
         val uptime: Long = if (startedAt > 0) System.currentTimeMillis() - startedAt else 0L
         return ServerStatus(
@@ -77,6 +77,17 @@ class ServerController(
             restartCount,
         )
     }
+
+    /**
+     * Best-effort child PID for display. Android's `java.lang.Process` (libcore, which
+     * shadows the JDK class in android.jar) does not expose the standard Java 9+
+     * `pid()`, so reflect for it: runtimes that have it report the PID, others get null.
+     * Purely cosmetic — nothing depends on it.
+     */
+    private fun childPid(proc: java.lang.Process): Long? = runCatching {
+        val method = proc.javaClass.methods.firstOrNull { it.name == "pid" && it.parameterCount == 0 }
+        (method?.invoke(proc) as? Number)?.toLong()
+    }.getOrNull()
 
     fun logTail(limit: Int = 200): String = synchronized(logRing) { logRing.takeLast(limit).joinToString("\n") }
 
