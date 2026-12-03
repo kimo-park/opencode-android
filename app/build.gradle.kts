@@ -93,6 +93,34 @@ android {
     }
 }
 
+// Fail fast when the staged runtime payload is missing: an APK without
+// libocbun.so / assets/runtime assembles just fine and only fails at runtime on
+// the device. Hooked into assemble* tasks ONLY, so :app:testDebugUnitTest and
+// :app:compileReleaseKotlin (what CI runs, on machines without the payload) are
+// unaffected. Opt out with -Poc.build.allowMissingPayload=true.
+if (providers.gradleProperty("oc.build.allowMissingPayload").orNull != "true") {
+    val requiredPayload = listOf(
+        file("src/main/jniLibs/arm64-v8a/libocbun.so"),
+        file("src/main/assets/runtime/VERSION"),
+        file("src/main/assets/runtime/server/index.js"),
+    )
+    tasks.configureEach {
+        if (name.startsWith("assemble")) {
+            doFirst {
+                val missing = requiredPayload.filter { !it.isFile }
+                if (missing.isNotEmpty()) {
+                    throw GradleException(
+                        "Runtime payload incomplete — missing: ${missing.joinToString { it.path }}. " +
+                            "Run scripts/stage-runtime.sh first (see docs/BUILDING.md), or pass " +
+                            "-Poc.build.allowMissingPayload=true to build anyway (the APK will " +
+                            "fail at runtime on the device).",
+                    )
+                }
+            }
+        }
+    }
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
