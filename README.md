@@ -66,13 +66,19 @@ Known gaps, exclusions with precise technical blockers, and unverified assumptio
 # 1. JVM unit tests (no Android SDK needed):
 ./gradlew :app:testDebugUnitTest
 
-# 2. Full local build (needs: upstream checkout at v2.4.4 + patches applied, bun 1.4.x,
-#    Android SDK 35, ~3GB RAM for the web-UI step — see docs/BUILDING.md):
-scripts/stage-runtime.sh --opencode-src /path/to/opencode
-./gradlew :app:assembleDebug
+# 2. Full local build on a normal dev machine (JDK 17+, ~2 GB free disk):
+#    provisions a private Android SDK outside the repo, stages the payload, assembles an APK:
+scripts/android-local-toolchain.sh ~/android-sdk
+export ANDROID_HOME=~/android-sdk
+scripts/stage-runtime.sh --opencode-src /path/to/opencode   # needs bun 1.4.x
+scripts/android-build.sh debug
+
+# Low-RAM machines: skip step 2's web-UI build (see docs/BUILDING.md §Low-RAM);
+# the CI payload-build job produces the same artifacts. Details in docs/BUILDING.md.
 ```
 
-If `gradle/wrapper/gradle-wrapper.jar` is absent (it could not be vendored in this environment), bootstrap once with `gradle wrapper --gradle-version 8.11.1`.
+The Gradle wrapper is vendored (`gradle/wrapper/gradle-wrapper.jar`, Gradle 8.11.1), so
+no bootstrap step is needed. CI never packages APKs — see docs/LIMITATIONS.md.
 
 ## License
 

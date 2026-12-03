@@ -53,11 +53,33 @@ scripts/stage-runtime.sh --opencode-src /path/to/opencode --with-archive web-ui-
 
 ## Step 3 — build (optional, local only)
 
+For a normal dev machine (JDK 17+, ~2 GB free disk), the two helper scripts do
+everything in order — they provision a private Android SDK outside the repo and
+then assemble an APK:
+
+```bash
+scripts/android-local-toolchain.sh ~/android-sdk   # cmdline-tools + platform 35 + build-tools 35
+export ANDROID_HOME=~/android-sdk
+scripts/android-build.sh debug                     # stages the payload if needed, then :app:assembleDebug
+```
+
+To also build the optional `close_range` LD_PRELOAD shim (Termux-style seccomp
+safety net for Android 12–12L; needs NDK r27 + cmake, ~4 GB extra):
+
+```bash
+OC_BUILD_SHIM=true scripts/android-local-toolchain.sh ~/android-sdk
+OC_BUILD_SHIM=true scripts/android-build.sh release
+```
+
+Or drive Gradle directly:
+
 ```bash
 ./gradlew :app:assembleDebug          # debug APK for sideloading — your choice, not shipped here
 ./gradlew :app:testDebugUnitTest      # JVM unit tests (no device/SDK runtime needed)
 ```
 
+`android-build.sh` refuses to run without `ANDROID_HOME` — CI never packages
+APKs (see LIMITATIONS.md), and this repo intentionally ships no SDK config.
 Release builds are unsigned on purpose (no signing config in-repo).
 
 ## Payload versioning

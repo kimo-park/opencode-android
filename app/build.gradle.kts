@@ -20,9 +20,11 @@ android {
     }
 
     // The seccomp/close_range LD_PRELOAD shim. Optional: pass -Poc.build.shim=false to skip
-    // (e.g. on machines without the NDK — the shim is a safety net, not a hard requirement).
-    // The shim is pure C (no STL), and ABI filters come from defaultConfig.ndk.abiFilters,
-    // so the cmake block only needs the path.
+    // (e.g. on machines without the NDK — the shim is a safety net for Android 12-12L
+    // Termux-style seccomp profiles, not a hard requirement; RuntimeStager only sets
+    // LD_PRELOAD when libocshim.so is actually present). The shim is pure C (no STL),
+    // and ABI filters come from the splits.abi list below, so the cmake block only
+    // needs the path.
     if (providers.gradleProperty("oc.build.shim").orNull != "false") {
         externalNativeBuild {
             cmake {

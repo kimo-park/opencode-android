@@ -24,10 +24,10 @@ All three must apply cleanly. Then review each diff (`git diff` in /tmp/oc):
 Check: all three are additive; with the env vars unset the desktop code path is
 byte-identical in behavior.
 
-## 2. Run the unit tests (needs JDK 17 + Gradle 8.11.1)
+## 2. Run the unit tests (needs JDK 17; Gradle 8.11.1 wrapper is vendored)
 
 ```bash
-./gradlew :app:testDebugUnitTest     # if wrapper jar missing: gradle wrapper --gradle-version 8.11.1 first
+./gradlew :app:testDebugUnitTest     # CI runs exactly this on every push (plus compileReleaseKotlin)
 ```
 
 What they pin:

@@ -21,6 +21,7 @@ the Kotlin compile + unit tests on every push instead.
 | 10 | Empty-archive behavior | With `AppArchive.encode([])` (the `--skip-web-ui` build), `/` → 500 while API routes work — confirms the UI archive is the only missing piece for the full-UI path |
 | 11 | **Full payload staging** | `scripts/stage-runtime.sh` executed end-to-end: bun-android zips (both ABIs) sha256-verified; ELF checks passed (`libocbun.so` interp = `/system/bin/linker64`; rg/pty static); rg + opencode-pty extracted-binary sha256 verified against `versions.env`; staged to `jniLibs/{arm64-v8a,x86_64}` (115 MB / 122 MB) + `assets/runtime` (55 MB incl. bun-pty + VERSION `2.4.4+bun1.4.4`) |
 | 12 | **CI-built payload serves the real UI** | CI `payload-build` artifacts (run 47190329728) staged via the same script; serving the CI bundle under desktop Bun: `GET /` → **200 text/html 9730 bytes** (the real SolidJS `index.html`), `GET /_assets/index-*.js` → **200**, `GET /api/info` → **200** `{"version":"2.4.4",…}` with a Python-computed session cookie |
+| 13 | **CI green: compile + unit tests** | Run 47193812619 (commit `02a5bdf`): all three jobs ✅ — `patches-apply`, `kotlin-source-checks` (`:app:testDebugUnitTest` + `:app:compileReleaseKotlin`, BUILD SUCCESSFUL), `payload-build`. The Kotlin sources compile cleanly against `android.jar` + Kotlin 2.x; two platform quirks were fixed along the way and are commented in-code: `android.jar`'s `java.lang.Process` has no `pid()` (reflection used, display-only), and `ConsoleMessage`'s `sourceId()`/`lineNumber()` are plain methods, not JavaBean getters |
 
 ## ⚠️ Build-environment constraints hit (and worked around)
 
@@ -33,7 +34,11 @@ the Kotlin compile + unit tests on every push instead.
   — validated end-to-end (item 12 above). Reviewers can reproduce with any 3 GB+
   machine or the same CI job.
 - **No Android SDK/Gradle/NDK/device** in the environment → no Gradle build, no
-  instrumentation, no emulator run. Kotlin compile + unit tests are validated via CI.
+  instrumentation, no emulator run. Kotlin compile + unit tests are validated via CI
+  (green as of run 47193812619 — item 13). For local packaging, `scripts/
+  android-local-toolchain.sh` + `scripts/android-build.sh` provision an SDK outside
+  the repo and assemble an APK (docs/BUILDING.md step 3); neither script nor CI
+  produces a signed/shipped binary.
 - **No swap possible** (container lacks CAP_SYS_ADMIN) — hence the memory ceiling above.
 
 ## ❌ Not verifiable here (device-level, listed in LIMITATIONS/REVIEW_GUIDE)
