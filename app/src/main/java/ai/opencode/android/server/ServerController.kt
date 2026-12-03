@@ -56,7 +56,12 @@ class ServerController(
     @Volatile
     private var restartCount: Int = 0
 
-    private val monitor = Thread({ monitorLoop() }, "oc-server-monitor").apply { isDaemon = true }
+    /** Consecutive failed spawn attempts since the last success or start() call. */
+    @Volatile
+    private var consecutiveFailures: Int = 0
+
+    @Volatile
+    private var monitor: Thread? = null
     private val logRing = ArrayDeque<String>()
     private val logFile: File = File(context.filesDir, "logs/server.log").apply { parentFile?.mkdirs() }
 
@@ -92,9 +97,20 @@ class ServerController(
     fun logTail(limit: Int = 200): String = synchronized(logRing) { logRing.takeLast(limit).joinToString("\n") }
 
     fun start() {
-        desiredRunning = true
+        consecutiveFailures = 0
         lastError = null
-        if (!monitor.isAlive) monitor.start() else monitor.interrupt()
+        desiredRunning = true
+        // The monitor thread ends when desiredRunning drops to false (e.g. after a
+        // FAILED state); a terminated Thread cannot be started again, so recreate it
+        // whenever the old one is gone. This is what makes the Retry button work.
+        val existing = monitor
+        if (existing == null || !existing.isAlive) {
+            Thread({ monitorLoop() }, "oc-server-monitor").apply {
+                isDaemon = true
+                monitor = this
+                start()
+            }
+        }
     }
 
     fun stop() {
@@ -116,6 +132,36 @@ class ServerController(
         }
     }
 
+    /** Outcome of a single spawn attempt inside the monitor loop. */
+    private enum class SpawnOutcome {
+        /** The server passed its health check and is RUNNING. */
+        OK,
+
+        /** Transient failure: retry with backoff, until MAX_CONSECUTIVE_SPAWN_FAILURES. */
+        RETRY,
+
+        /** Permanent failure (payload missing, staging broken): retrying is pointless. */
+        PERMANENT,
+    }
+
+    private companion object {
+        /** Give up with FAILED after this many consecutive retryable spawn failures. */
+        const val MAX_CONSECUTIVE_SPAWN_FAILURES = 3
+    }
+
+    /**
+     * Records a terminal startup failure: sets FAILED with a concrete reason and stops
+     * the monitor loop. The foreground notification and MainActivity's overlay + Retry
+     * button pick it up from there; start() clears the state and revives the monitor.
+     */
+    private fun failStartup(reason: String) {
+        lastError = reason
+        appendLog("server failed to start: $reason")
+        desiredRunning = false
+        setState(ServerState.FAILED)
+        onStatus(status())
+    }
+
     // ---- monitor loop -----------------------------------------------------------
 
     private fun monitorLoop() {
@@ -130,18 +176,30 @@ class ServerController(
                     continue
                 }
                 lastSpawnAt = System.currentTimeMillis()
-                val ok = runCatching { spawn() }.getOrElse { err ->
+                val outcome = runCatching { spawn() }.getOrElse { err ->
                     lastError = err.message ?: err.toString()
                     appendLog("spawn failed: $lastError")
-                    false
+                    SpawnOutcome.RETRY
                 }
-                if (!ok) {
+                if (outcome != SpawnOutcome.OK) {
+                    if (outcome == SpawnOutcome.PERMANENT) {
+                        failStartup(lastError ?: "server failed to start")
+                        return
+                    }
+                    consecutiveFailures++
                     restartCount++
+                    if (consecutiveFailures >= MAX_CONSECUTIVE_SPAWN_FAILURES) {
+                        failStartup(
+                            lastError ?: "server failed to start after $consecutiveFailures attempts",
+                        )
+                        return
+                    }
                     backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
                     setState(ServerState.RESTARTING)
                     onStatus(status())
                     continue
                 }
+                consecutiveFailures = 0
                 backoffMs = 1_000L
             } else {
                 // Process is alive: once it has run for a while, reset the backoff.
@@ -151,21 +209,27 @@ class ServerController(
         }
     }
 
-    private fun spawn(): Boolean {
+    private fun spawn(): SpawnOutcome {
         val stager = RuntimeStager(context)
-        if (stager.needsStaging()) stager.ensureStaged { appendLog(it) }
+        try {
+            if (stager.needsStaging()) stager.ensureStaged { appendLog(it) }
+        } catch (t: Throwable) {
+            lastError = "Runtime staging failed: ${t.message ?: t.toString()}"
+            appendLog(lastError!!)
+            return SpawnOutcome.PERMANENT
+        }
 
         val nativeLibDir = context.applicationInfo.nativeLibraryDir
         val bun = File(nativeLibDir, "libocbun.so")
         if (!bun.isFile) {
             lastError = "Bun runtime not staged (missing libocbun.so in $nativeLibDir). Run scripts/stage-runtime.sh before building."
-            return false
+            return SpawnOutcome.PERMANENT
         }
         val runtimeDir = File(context.filesDir, "runtime")
         val entry = File(runtimeDir, "server/index.js")
         if (!entry.isFile) {
             lastError = "Server bundle missing at ${entry.absolutePath}"
-            return false
+            return SpawnOutcome.PERMANENT
         }
         val homeDir = File(context.filesDir, "home").apply { mkdirs() }
         val tmpDir = File(context.filesDir, "tmp").apply { mkdirs() }
@@ -213,7 +277,7 @@ class ServerController(
                 config.port = currentPort
                 setState(ServerState.RUNNING)
                 appendLog("server up on port $currentPort")
-                return true
+                return SpawnOutcome.OK
             }
             sleepQuiet(750)
         }
@@ -222,13 +286,16 @@ class ServerController(
             appendLog(lastError!!)
         }
         destroyProcess()
-        if (fastExit && currentPort - ServerConfig.DEFAULT_PORT < 10) {
-            appendLog("server exited immediately; trying next port")
-            currentPort += 1
-            return false
+        if (fastExit) {
+            lastError = "server exited immediately on port $currentPort"
+            if (currentPort - ServerConfig.DEFAULT_PORT < 10) {
+                appendLog("server exited immediately; trying next port")
+                currentPort += 1
+            }
+            return SpawnOutcome.RETRY
         }
         lastError = lastError ?: "server process exited"
-        return false
+        return SpawnOutcome.RETRY
     }
 
     private fun stagedExec(nativeLibDir: String, name: String): String? =
