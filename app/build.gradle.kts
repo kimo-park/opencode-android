@@ -14,10 +14,9 @@ android {
         versionCode = 1
         versionName = "2.4.4-android.1"
 
-        ndk {
-            // Payloads are staged per-ABI by scripts/stage-runtime.sh.
-            abiFilters += listOf("arm64-v8a", "x86_64")
-        }
+        // NOTE: no ndk.abiFilters here — AGP rejects ndk abiFilters when splits.abi is
+        // configured (they must agree, and the splits list drives native packaging).
+        // Payloads are staged per-ABI by scripts/stage-runtime.sh into jniLibs/<abi>.
     }
 
     // The seccomp/close_range LD_PRELOAD shim. Optional: pass -Poc.build.shim=false to skip

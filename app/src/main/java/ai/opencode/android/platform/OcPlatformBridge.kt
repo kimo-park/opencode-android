@@ -96,7 +96,7 @@ class OcPlatformBridge(private val context: Context) {
     fun vibrate(milliseconds: Int) {
         val vm = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
         if (Build.VERSION.SDK_INT >= 26) {
-            vm.vibrate(VibrationEffect.createOneShot(milliseconds.coerceIn(1, 1000), VibrationEffect.DEFAULT_AMPLITUDE))
+            vm.vibrate(VibrationEffect.createOneShot(milliseconds.coerceIn(1, 1000).toLong(), VibrationEffect.DEFAULT_AMPLITUDE))
         } else {
             @Suppress("DEPRECATION")
             vm.vibrate(milliseconds.toLong())

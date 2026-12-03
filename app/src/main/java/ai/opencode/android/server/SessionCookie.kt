@@ -54,12 +54,12 @@ object SessionCookie {
 
     /**
      * The `?auth_token=` credential the HTTP authorization middleware also accepts:
-     * base64("opencode:<password>") — used as a belt-and-braces fallback when cookies
-     * are unavailable (e.g. private-browsing-like WebView profiles).
+     * base64url("opencode:<password>") — used as a belt-and-braces fallback when
+     * cookies are unavailable. java.util.Base64 (not android.util.Base64) so the
+     * JVM unit tests exercise the real encoder; output is identical to
+     * android.util.Base64.URL_SAFE|NO_WRAP|NO_PADDING.
      */
     fun authTokenQuery(password: String): String =
-        "auth_token=" + Base64.encodeToString(
-            "$USERNAME:$password".toByteArray(Charsets.UTF_8),
-            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING,
-        )
+        "auth_token=" + Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("$USERNAME:$password".toByteArray(Charsets.UTF_8))
 }
