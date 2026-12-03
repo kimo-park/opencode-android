@@ -69,16 +69,20 @@ done
 abi_for_bun() { case "$1" in arm64-v8a) echo aarch64 ;; x86_64) echo x64 ;; *) die "unsupported abi $1" ;; esac; }
 abi_for_rg() { case "$1" in arm64-v8a) echo aarch64-unknown-linux-musl ;; x86_64) echo x86_64-unknown-linux-musl ;; esac; }
 abi_for_pty() { case "$1" in arm64-v8a) echo arm64 ;; x86_64) echo x64 ;; esac; }
-# versions.env key suffixes per abi: "$1 rg_key" / "$1 pty_key"
+# versions.env key names per abi (the env file uses ARM64/X64/AARCH64/X86_64 spellings)
+sha_key_bun() { case "$1" in arm64-v8a) echo BUN_ARM64_ANDROID_ZIP_SHA256 ;; x86_64) echo BUN_X64_ANDROID_ZIP_SHA256 ;; *) die "unsupported abi $1" ;; esac; }
 sha_key_rg() { case "$1" in arm64-v8a) echo RG_AARCH64_MUSL_SHA256 ;; x86_64) echo RG_X86_64_MUSL_SHA256 ;; *) die "unsupported abi $1" ;; esac; }
 sha_key_pty() { case "$1" in arm64-v8a) echo PTY_ARM64_MUSL_SHA256 ;; x86_64) echo PTY_X64_MUSL_SHA256 ;; *) die "unsupported abi $1" ;; esac; }
 
-fetch() { # fetch URL DEST — resumable, with sha256 verification against $2_SHA256 when set
-  local url="$1" dest="$2" sha_var="$3"
+fetch() { # fetch URL DEST [SHA256_ENV_KEY] — resumable, sha256-verified when a key is given
+  local url="$1" dest="$2" sha_var="${3:-}"
+  if [[ -n "$sha_var" ]]; then
+    # The key must exist in versions.env; fail loudly rather than skip verification.
+    [[ -n "${!sha_var:-}" ]] || die "checksum key $sha_var not defined in scripts/versions.env"
+  fi
   if [[ -f "$dest" ]]; then
-    if [[ -n "${sha_var:-}" ]]; then
-      local want="${!sha_var}"
-      local got
+    if [[ -n "$sha_var" ]]; then
+      local want="${!sha_var}" got
       got="$(sha256sum "$dest" | cut -d' ' -f1)"
       if [[ "$got" == "$want" ]]; then log "cached: $(basename "$dest")"; return 0; fi
       log "checksum mismatch for $(basename "$dest"), re-downloading"
@@ -89,13 +93,20 @@ fetch() { # fetch URL DEST — resumable, with sha256 verification against $2_SH
   [[ "$SKIP_DOWNLOAD" == "1" ]] && die "missing $dest and --skip-download set"
   mkdir -p "$(dirname "$dest")"
   log "downloading $url"
-  curl -fL --retry 3 -o "$dest.part" "$url" && mv "$dest.part" "$dest"
-  if [[ -n "${sha_var:-}" ]]; then
-    local want="${!sha_var}" got
-    got="$(sha256sum "$dest" | cut -d' ' -f1)"
-    [[ "$got" == "$want" ]] || die "sha256 mismatch for $dest (want $want, got $got)"
-    log "sha256 OK: $(basename "$dest")"
+  curl -fsSL --retry 3 -o "$dest.part" "$url" && mv "$dest.part" "$dest"
+  if [[ -n "$sha_var" ]]; then
+    verify_sha256 "$dest" "$sha_var"
   fi
+}
+
+verify_sha256() { # verify_sha256 FILE SHA256_ENV_KEY — versions.env hashes of rg/pty
+                 # are of the EXTRACTED binaries, not their archives
+  local file="$1" sha_var="$2" want got
+  [[ -n "${!sha_var:-}" ]] || die "checksum key $sha_var not defined in scripts/versions.env"
+  want="${!sha_var}"
+  got="$(sha256sum "$file" | cut -d' ' -f1)"
+  [[ "$got" == "$want" ]] || die "sha256 mismatch for $file (want $want, got $got)"
+  log "sha256 OK: $(basename "$file")"
 }
 
 check_elf() { # check_elf FILE EXPECTATION(interpreter|static) — python3, no binutils dependency
@@ -141,7 +152,7 @@ stage_native() {
   # extract it to nativeLibraryDir.
   local bun_zip="$CACHE/bun-linux-${bun_arch}-android.zip"
   fetch "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-${bun_arch}-android.zip" \
-        "$bun_zip" "BUN_${bun_arch^^}_ANDROID_ZIP_SHA256"
+        "$bun_zip" "$(sha_key_bun "$abi")"
   log "extracting bun ($abi)"
   rm -rf "$CACHE/bun-extract-$bun_arch" && mkdir -p "$CACHE/bun-extract-$bun_arch"
   unzip -q -o "$bun_zip" -d "$CACHE/bun-extract-$bun_arch"
@@ -154,15 +165,18 @@ stage_native() {
 
   # ripgrep (static musl). Version pinned in packages/core/src/ripgrep/binary.ts;
   # resolved via OPENCODE_RG_PATH (patches/0001) so the server never downloads it.
+  # versions.env pins the hash of the EXTRACTED rg binary, so the tarball itself is
+  # fetched unverified and the binary verified after extraction.
   local rg_url="https://github.com/BurntSushi/ripgrep/releases/download/${RG_VERSION}/ripgrep-${RG_VERSION}-${rg_arch}.tar.gz"
   local rg_tgz="$CACHE/ripgrep-${RG_VERSION}-${rg_arch}.tar.gz"
-  fetch "$rg_url" "$rg_tgz" "$(sha_key_rg "$abi")"
+  fetch "$rg_url" "$rg_tgz"
   log "extracting ripgrep ($abi)"
   rm -rf "$CACHE/rg-extract-$rg_arch" && mkdir -p "$CACHE/rg-extract-$rg_arch"
   tar -xzf "$rg_tgz" -C "$CACHE/rg-extract-$rg_arch"
   local rg_bin
   rg_bin="$(find "$CACHE/rg-extract-$rg_arch" -type f -name rg | head -1)"
   [[ -n "$rg_bin" ]] || die "rg binary not found in $rg_tgz"
+  verify_sha256 "$rg_bin" "$(sha_key_rg "$abi")"
   cp "$rg_bin" "$dest/libocrg.so"
   chmod 0755 "$dest/libocrg.so"
   check_elf "$dest/libocrg.so" static
@@ -173,13 +187,14 @@ stage_native() {
   local pty_ver_enc
   pty_ver_enc="$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$PTY_VERSION")"
   local pty_tgz="$CACHE/${pty_pkg//\//_}-${PTY_VERSION}.tgz"
-  fetch "https://registry.npmjs.org/${pty_pkg}/-/${pty_pkg##*/}-${pty_ver_enc}.tgz" "$pty_tgz" "$(sha_key_pty "$abi")"
+  fetch "https://registry.npmjs.org/${pty_pkg}/-/${pty_pkg##*/}-${pty_ver_enc}.tgz" "$pty_tgz"
   log "extracting opencode-pty ($abi)"
   rm -rf "$CACHE/pty-extract-$pty_arch" && mkdir -p "$CACHE/pty-extract-$pty_arch"
   tar -xzf "$pty_tgz" -C "$CACHE/pty-extract-$pty_arch"
   local pty_bin
   pty_bin="$(find "$CACHE/pty-extract-$pty_arch" -type f -name opencode-pty | head -1)"
   [[ -n "$pty_bin" ]] || die "opencode-pty binary not found in $pty_tgz"
+  verify_sha256 "$pty_bin" "$(sha_key_pty "$abi")"
   cp "$pty_bin" "$dest/libocpty.so"
   chmod 0755 "$dest/libocpty.so"
   check_elf "$dest/libocpty.so" static

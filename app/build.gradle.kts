@@ -22,12 +22,12 @@ android {
 
     // The seccomp/close_range LD_PRELOAD shim. Optional: pass -Poc.build.shim=false to skip
     // (e.g. on machines without the NDK — the shim is a safety net, not a hard requirement).
+    // The shim is pure C (no STL), and ABI filters come from defaultConfig.ndk.abiFilters,
+    // so the cmake block only needs the path.
     if (providers.gradleProperty("oc.build.shim").orNull != "false") {
         externalNativeBuild {
             cmake {
                 path = file("src/main/cpp/CMakeLists.txt")
-                arguments += listOf("-DANDROID_STL=none")
-                abiFilters += listOf("arm64-v8a", "x86_64")
             }
         }
     }
