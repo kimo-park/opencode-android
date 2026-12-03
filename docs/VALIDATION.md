@@ -19,17 +19,19 @@ the Kotlin compile + unit tests on every push instead.
 | 8 | Payload checksums | sha256 computed 2026-12-03 from upstream assets for bun-android (arm64/x64 zips), ripgrep 15.2.0 musl (arm64/x64), opencode-pty 0.6.0 musl (arm64/x64) — pinned in `scripts/versions.env` |
 | 9 | ELF facts | bun-android zips contain bionic binaries (staging script asserts `PT_INTERP=/system/bin/linker64`); ripgrep + opencode-pty musl builds are **static, no interpreter**; arm64 variants are 16 KB-page clean (`p_align 0x10000`), x64 pty is `0x1000` (documented, LIMITATIONS #11) |
 | 10 | Empty-archive behavior | With `AppArchive.encode([])` (the `--skip-web-ui` build), `/` → 500 while API routes work — confirms the UI archive is the only missing piece for the full-UI path |
+| 11 | **Full payload staging** | `scripts/stage-runtime.sh` executed end-to-end: bun-android zips (both ABIs) sha256-verified; ELF checks passed (`libocbun.so` interp = `/system/bin/linker64`; rg/pty static); rg + opencode-pty extracted-binary sha256 verified against `versions.env`; staged to `jniLibs/{arm64-v8a,x86_64}` (115 MB / 122 MB) + `assets/runtime` (55 MB incl. bun-pty + VERSION `2.4.4+bun1.4.4`) |
+| 12 | **CI-built payload serves the real UI** | CI `payload-build` artifacts (run 47190329728) staged via the same script; serving the CI bundle under desktop Bun: `GET /` → **200 text/html 9730 bytes** (the real SolidJS `index.html`), `GET /_assets/index-*.js` → **200**, `GET /api/info` → **200** `{"version":"2.4.4",…}` with a Python-computed session cookie |
 
 ## ⚠️ Build-environment constraints hit (and worked around)
 
 - **Web UI archive not built locally**: the `packages/app` vite/rolldown build exceeds
   this container's memory (node killed at ~1.3 GB RSS twice; third attempt with
   `--max-old-space-size=896` + minify-off thrashed the 2 GB box for ~50 min and was
-  terminated). The archive + bundle-with-archive build is wired into CI
-  (`payload-build` job, 16 GB runner, uploads `web-ui-archive` + `opencode-server-bundle`
-  artifacts). `scripts/stage-runtime.sh --with-archive <file>` consumes such an artifact.
-  **The locally-built bundle therefore contains an empty archive** — functionally
-  complete API, UI pending the CI artifact.
+  terminated). **Workaround that succeeded:** the repo's CI `payload-build` job
+  (ubuntu-latest, 16 GB) built the archive + bundle-with-archive; both artifacts were
+  downloaded and staged locally via `scripts/stage-runtime.sh --bundle-dir <ci-bundle>`
+  — validated end-to-end (item 12 above). Reviewers can reproduce with any 3 GB+
+  machine or the same CI job.
 - **No Android SDK/Gradle/NDK/device** in the environment → no Gradle build, no
   instrumentation, no emulator run. Kotlin compile + unit tests are validated via CI.
 - **No swap possible** (container lacks CAP_SYS_ADMIN) — hence the memory ceiling above.

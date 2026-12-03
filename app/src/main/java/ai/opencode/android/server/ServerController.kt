@@ -117,6 +117,7 @@ class ServerController(
                     false
                 }
                 if (!ok) {
+                    restartCount++
                     backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
                     setState(ServerState.RESTARTING)
                     onStatus(status())
