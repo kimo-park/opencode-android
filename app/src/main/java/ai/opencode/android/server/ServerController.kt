@@ -36,7 +36,7 @@ class ServerController(
 ) {
 
     @Volatile
-    private var process: Process? = null
+    private var process: java.lang.Process? = null
 
     @Volatile
     private var state: ServerState = ServerState.STOPPED
@@ -60,15 +60,23 @@ class ServerController(
     private val logRing = ArrayDeque<String>()
     private val logFile: File = File(context.filesDir, "logs/server.log").apply { parentFile?.mkdirs() }
 
-    fun status(): ServerStatus = ServerStatus(
-        state = state,
-        port = currentPort,
-        pid = process?.pid()?.takeIf { state == ServerState.RUNNING },
-        url = if (state == ServerState.RUNNING) "http://127.0.0.1:$currentPort" else null,
-        lastError = lastError,
-        uptimeMillis = if (startedAt > 0) System.currentTimeMillis() - startedAt else 0,
-        restartCount = restartCount,
-    )
+    fun status(): ServerStatus {
+        val running = state == ServerState.RUNNING
+        val current = process
+        var pidValue: Long? = null
+        if (running && current != null) pidValue = current.pid().toLong()
+        val url: String? = if (running) "http://127.0.0.1:$currentPort" else null
+        val uptime: Long = if (startedAt > 0) System.currentTimeMillis() - startedAt else 0L
+        return ServerStatus(
+            state,
+            currentPort,
+            pidValue,
+            url,
+            lastError,
+            uptime,
+            restartCount,
+        )
+    }
 
     fun logTail(limit: Int = 200): String = synchronized(logRing) { logRing.takeLast(limit).joinToString("\n") }
 

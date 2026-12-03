@@ -350,7 +350,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         override fun onConsoleMessage(msg: ConsoleMessage): Boolean {
-            Logs.server("chromium: ${msg.message()} (${msg.sourceId}:${msg.lineNumber()})")
+            // ConsoleMessage's accessors are plain methods (message(), sourceId(),
+            // lineNumber()) — not JavaBean getters, so no synthetic properties.
+            Logs.server("chromium: ${msg.message()} (${msg.sourceId()}:${msg.lineNumber()})")
             return true
         }
     }
