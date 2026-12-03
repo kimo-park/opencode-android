@@ -8,20 +8,22 @@ import java.io.File
  *
  * Payload layout (produced by scripts/stage-runtime.sh):
  *   assets/runtime/VERSION            marker: payload version string
- *   assets/runtime/server/**          the Bun-target JS bundle (index.js + chunks + wasm + archive)
- *   assets/runtime/node_modules/**    optional runtime-resolved packages (bun-pty)
+ *   assets/runtime/server/            the Bun-target JS bundle (entry, chunks, wasm,
+ *                                     the embedded web-UI archive file chunk)
+ *   assets/runtime/node_modules/      optional runtime-resolved packages (bun-pty)
  *
  * Executables are NOT staged here: they live in the APK's JNI library directory
- * (nativeLibraryDir), which PackageManager extracts pre-installed and where Android's W^X
- * policy permits exec() for targetSdk >= 29. Only inert data files (JS, wasm) are copied.
+ * (nativeLibraryDir), which PackageManager extracts pre-installed and where Android's
+ * W^X policy permits exec() for targetSdk >= 29. Only inert data files (JS, wasm) are
+ * copied here; they are dlopen/read-legal from app data but never exec'd.
  */
 class RuntimeStager(private val context: Context) {
 
     private val runtimeDir: File = File(context.filesDir, "runtime")
     private val markerFile: File = File(runtimeDir, "STAGED_VERSION")
 
-    /** Pure predicate, unit-tested. */
     companion object {
+        /** Pure predicate, unit-tested: re-extract when the staged version differs. */
         fun planStaging(stagedVersion: String?, expectedVersion: String?): Boolean =
             expectedVersion != null && stagedVersion != expectedVersion
     }
@@ -29,30 +31,34 @@ class RuntimeStager(private val context: Context) {
     fun expectedVersion(): String =
         context.assets.open("runtime/VERSION").bufferedReader().use { it.readText().trim() }
 
-    fun stagedVersion(): String? =
-        markerFile.takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
+    fun stagedVersion(): String? {
+        if (!markerFile.isFile) return null
+        val text = markerFile.readText().trim()
+        return text.ifEmpty { null }
+    }
 
     fun needsStaging(): Boolean = planStaging(stagedVersion(), runCatching { expectedVersion() }.getOrNull())
 
     /**
      * Ensures the payload is extracted and matches the version baked into the APK.
      * Blocking; call from a background thread. Returns the runtime directory.
+     *
+     * The marker file is written last: a crash mid-extract leaves the marker absent
+     * (or stale), forcing a clean re-extract on the next launch.
      */
     @Synchronized
     fun ensureStaged(progress: (String) -> Unit = {}): File {
         val expected = expectedVersion()
         if (stagedVersion() == expected && runtimeDir.isDirectory) return runtimeDir
 
-        progress("Extracting OpenCode runtime…")
-        // Wipe any previous extraction; the marker is written last so a crash mid-extract
-        // forces a clean re-extract on next launch.
+        progress("Extracting OpenCode runtime...")
         if (runtimeDir.exists()) runtimeDir.deleteRecursively()
         runtimeDir.mkdirs()
 
         var count = 0
-        copyAssetDir("runtime", runtimeDir) { rel ->
+        copyAssetDir("runtime", runtimeDir) {
             count++
-            if (count % 25 == 0) progress("Extracting runtime files… $count")
+            if (count % 25 == 0) progress("Extracting runtime files... $count")
         }
         markerFile.writeText(expected)
         progress("Runtime ready ($count files)")

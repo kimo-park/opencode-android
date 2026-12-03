@@ -203,7 +203,7 @@ class ServerController(
             appendLog(lastError!!)
         }
         destroyProcess()
-        if (fastExit && currentPort - config.DEFAULT_PORT < 10) {
+        if (fastExit && currentPort - ServerConfig.DEFAULT_PORT < 10) {
             appendLog("server exited immediately; trying next port")
             currentPort += 1
             return false

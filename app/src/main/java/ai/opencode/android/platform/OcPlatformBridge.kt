@@ -17,7 +17,7 @@ import ai.opencode.android.R
 import ai.opencode.android.server.OcServerService
 import ai.opencode.android.server.ServerConfig
 import org.json.JSONObject
-import java.util.WeakReference
+import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 

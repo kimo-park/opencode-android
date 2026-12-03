@@ -147,8 +147,6 @@ class MainActivity : AppCompatActivity() {
                 javaScriptEnabled = true
                 domStorageEnabled = true
                 databaseEnabled = true
-                // The UI is served over http from loopback; cookies carry the session.
-                cookieEnabled = true
                 mediaPlaybackRequiresUserGesture = false
                 allowFileAccess = false
                 allowContentAccess = true
@@ -160,7 +158,7 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.oc_background))
             webViewClient = AppWebViewClient()
             webChromeClient = AppWebChromeClient()
-            setDownloadListener { url, _, contentDisposition, _ ->
+            setDownloadListener { url, _, contentDisposition, _, _ ->
                 val filename = parseDownloadFilename(contentDisposition, url)
                 pendingDownloadUrl = url
                 runCatching { downloadLauncher.launch(filename) }
@@ -226,7 +224,8 @@ class MainActivity : AppCompatActivity() {
             binding.webRoot.postDelayed({ watchServerStatus() }, 250)
             return
         }
-        when (val status = controller.status()) {
+        val status = controller.status()
+        when (status.state) {
             ServerState.RUNNING -> {
                 if (!serverUp) {
                     serverUp = true
@@ -313,7 +312,8 @@ class MainActivity : AppCompatActivity() {
             callback: ValueCallback<Array<Uri>>,
             fileChooserParams: FileChooserParams,
         ): Boolean {
-            if (filePathCallback != null) filePathCallback.onReceiveValue(null)
+            val previous = filePathCallback
+            if (previous != null) previous.onReceiveValue(null)
             filePathCallback = callback
             val accepted = fileChooserParams.acceptTypes?.takeIf { it.isNotEmpty() } ?: arrayOf("*/*")
             return runCatching {
