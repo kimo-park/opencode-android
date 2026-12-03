@@ -1,0 +1,70 @@
+package ai.opencode.android.server
+
+import android.content.Context
+import android.os.Build
+import java.security.SecureRandom
+
+/**
+ * Persistent server configuration: listen port, autostart preference, seccomp-shim toggle,
+ * and the stable per-install server password.
+ *
+ * The password authenticates the WebView UI against the local server (HTTP Basic, exactly
+ * like the desktop sidecar) and is used to pre-seed a session cookie so the user is not
+ * asked to type it. It lives in app-private storage only.
+ */
+class ServerConfig private constructor(context: Context) {
+
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    var port: Int
+        get() = prefs.getInt(KEY_PORT, DEFAULT_PORT)
+        set(value) = prefs.edit().putInt(KEY_PORT, value).apply()
+
+    var autoStart: Boolean
+        get() = prefs.getBoolean(KEY_AUTOSTART, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTOSTART, value).apply()
+
+    /**
+     * Whether to LD_PRELOAD the seccomp/close_range shim into the Bun child process.
+     * Defaults to on for Android 12/12L (API 31-32), where zygote seccomp policies have
+     * been observed to trap `close_range` and SIGSYS Bun at startup; the shim is harmless
+     * (it emulates the syscall) but adds per-call overhead, so newer devices default off.
+     */
+    var shimEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SHIM, Build.VERSION.SDK_INT in 31..32)
+        set(value) = prefs.edit().putBoolean(KEY_SHIM, value).apply()
+
+    val password: String
+        get() {
+            prefs.getString(KEY_PASSWORD, null)?.let { return it }
+            val bytes = ByteArray(24).also { SecureRandom().nextBytes(it) }
+            val generated = bytes.joinToString("") { "%02x".format(it) }
+            prefs.edit().putString(KEY_PASSWORD, generated).apply()
+            return generated
+        }
+
+    /** Rotates the password (invalidates existing sessions); the server restarts with it. */
+    fun rotatePassword(): String {
+        val bytes = ByteArray(24).also { SecureRandom().nextBytes(it) }
+        val generated = bytes.joinToString("") { "%02x".format(it) }
+        prefs.edit().putString(KEY_PASSWORD, generated).apply()
+        return generated
+    }
+
+    companion object {
+        const val DEFAULT_PORT = 4096
+        private const val PREFS = "opencode-server"
+        private const val KEY_PORT = "port"
+        private const val KEY_AUTOSTART = "autostart"
+        private const val KEY_SHIM = "shim"
+        private const val KEY_PASSWORD = "password"
+
+        @Volatile
+        private var instance: ServerConfig? = null
+
+        fun get(context: Context): ServerConfig =
+            instance ?: synchronized(this) {
+                instance ?: ServerConfig(context.applicationContext).also { instance = it }
+            }
+    }
+}

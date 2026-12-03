@@ -1,0 +1,101 @@
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+}
+
+android {
+    namespace = "ai.opencode.android"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "ai.opencode.android"
+        minSdk = 30 // Android 11+: MANAGE_EXTERNAL_STORAGE flow, modern FGS types, current WebView baseline.
+        targetSdk = 35
+        versionCode = 1
+        versionName = "2.4.4-android.1"
+
+        ndk {
+            // Payloads are staged per-ABI by scripts/stage-runtime.sh.
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+    }
+
+    // The seccomp/close_range LD_PRELOAD shim. Optional: pass -Poc.build.shim=false to skip
+    // (e.g. on machines without the NDK — the shim is a safety net, not a hard requirement).
+    if (providers.gradleProperty("oc.build.shim").orNull != "false") {
+        externalNativeBuild {
+            cmake {
+                path = file("src/main/cpp/CMakeLists.txt")
+                arguments += listOf("-DANDROID_STL=none")
+                abiFilters += listOf("arm64-v8a", "x86_64")
+            }
+        }
+    }
+
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "x86_64")
+            isUniversalApk = false
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            // Signing is intentionally not configured here; wire a signingConfig in CI or
+            // locally (see docs/REVIEW_GUIDE.md). Unsigned release builds still assemble.
+        }
+        debug {
+            isMinifyEnabled = false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        viewBinding = true
+        buildConfig = true
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    packaging {
+        jniLibs {
+            // CRITICAL: the staged Bun runtime, ripgrep, and opencode-pty are executed from
+            // nativeLibraryDir — the only location Android's W^X policy lets an untrusted_app
+            // exec for targetSdk>=29 (files there carry the apk_data_file SELinux label, which
+            // keeps execute/execute_no_trans for untrusted_app). PackageManager only extracts
+            // libraries to disk when extractNativeLibs is set; with useLegacyPackaging=false
+            // the .so files stay compressed inside the APK and can never be exec'd.
+            useLegacyPackaging = true
+        }
+    }
+
+    lint {
+        abortOnError = false
+    }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+}
+
+dependencies {
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.appcompat)
+    implementation(libs.material)
+    implementation(libs.androidx.activity.ktx)
+    testImplementation(libs.junit)
+}

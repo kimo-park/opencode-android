@@ -1,0 +1,87 @@
+package ai.opencode.android.server
+
+/**
+ * Pure builder for the OpenCode server process launch (command line + environment).
+ *
+ * Deliberately free of Android framework types so it can be unit-tested on the JVM.
+ *
+ * Payload layout contract (produced by scripts/stage-runtime.sh):
+ *  - [Input.bunPath]     the staged Bun-for-Android binary, extracted by PackageManager
+ *                        into nativeLibraryDir as `libocbun.so` (exec permitted there;
+ *                        exec from writable app data is blocked by W^X for targetSdk>=29)
+ *  - [Input.entryPath]   the bundled server entry (assets/runtime/server/index.js,
+ *                        extracted to filesDir by RuntimeStager)
+ *  - [Input.ptyBinPath]  staged static opencode-pty (libocpty.so) — binary.bun.ts prefers
+ *                        OPENCODE_PTY_BIN over anything else
+ *  - [Input.rgPath]      staged static ripgrep (libocrg.so) — read by patches/0001
+ *  - [Input.gitPath]     optional staged git (libocgit.so) — read by patches/0002
+ */
+object ServerEnv {
+
+    data class Input(
+        val bunPath: String,
+        val entryPath: String,
+        val runtimeDir: String,
+        val homeDir: String,
+        val tmpDir: String,
+        val nativeLibDir: String,
+        val password: String,
+        val hostname: String = "127.0.0.1",
+        val port: Int = 4096,
+        val ptyBinPath: String? = null,
+        val rgPath: String? = null,
+        val gitPath: String? = null,
+        val shellPath: String = "/system/bin/sh",
+        val shimPath: String? = null,
+        val extraPathDirs: List<String> = emptyList(),
+    )
+
+    data class Launch(
+        val command: List<String>,
+        val environment: Map<String, String>,
+        val workingDir: String,
+    )
+
+    fun build(input: Input): Launch {
+        val pathDirs = buildList {
+            // nativeLibraryDir first: staged executables (bun, rg, pty, optional git/bash)
+            // are exec'd from there.
+            add(input.nativeLibDir)
+            addAll(input.extraPathDirs)
+            add("${input.homeDir}/bin")
+            // Android system binaries (toybox: sh, and a handful of utils).
+            add("/system/bin")
+            add("/system/xbin")
+        }
+
+        val environment = sortedMapOf<String, String>().apply {
+            // All state stays inside app-private storage.
+            put("HOME", input.homeDir)
+            put("XDG_DATA_HOME", "${input.homeDir}/.local/share")
+            put("XDG_CONFIG_HOME", "${input.homeDir}/.config")
+            put("XDG_CACHE_HOME", "${input.homeDir}/.cache")
+            put("XDG_STATE_HOME", "${input.homeDir}/.local/state")
+            put("TMPDIR", input.tmpDir)
+            put("OPENCODE_CONFIG_DIR", "${input.homeDir}/.config/opencode")
+            // Loopback-only server auth (same scheme as the desktop sidecar).
+            put("OPENCODE_PASSWORD", input.password)
+            put("SHELL", input.shellPath)
+            put("TERM", "xterm-256color")
+            put("PATH", pathDirs.joinToString(":"))
+            input.ptyBinPath?.let { put("OPENCODE_PTY_BIN", it) }
+            input.rgPath?.let { put("OPENCODE_RG_PATH", it) }
+            input.gitPath?.let { put("OPENCODE_GIT_PATH", it) }
+            input.shimPath?.let { put("LD_PRELOAD", it) }
+        }
+
+        val command = listOf(
+            input.bunPath,
+            "--smol",
+            input.entryPath,
+            "serve",
+            "--hostname", input.hostname,
+            "--port", input.port.toString(),
+        )
+        return Launch(command, environment, input.runtimeDir)
+    }
+}

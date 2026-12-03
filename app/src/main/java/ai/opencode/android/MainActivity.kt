@@ -1,0 +1,406 @@
+package ai.opencode.android
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import ai.opencode.android.databinding.ActivityMainBinding
+import ai.opencode.android.platform.OcPlatformBridge
+import ai.opencode.android.server.OcServerService
+import ai.opencode.android.server.ServerConfig
+import ai.opencode.android.server.ServerController
+import ai.opencode.android.server.ServerState
+import ai.opencode.android.server.SessionCookie
+import ai.opencode.android.util.Logs
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Base64
+
+/**
+ * Hosts the OpenCode web UI in a WebView pointed at the on-device server
+ * (http://127.0.0.1:<port>). The server itself serves the real SolidJS app from its
+ * embedded archive, so this activity is a thin shell: authentication bootstrap,
+ * Android capability bridges (file chooser, permissions, downloads, deep links),
+ * back-button handling, and a boot/error overlay while the server starts.
+ */
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivityMainBinding
+    private lateinit var webView: WebView
+    private lateinit var overlay: View
+    private lateinit var overlayText: TextView
+    private lateinit var config: ServerConfig
+
+    private var pendingDeepLink: String? = null
+    private var serverUp = false
+    private var exitPromptAt = 0L
+
+    // ---- File chooser (attachments: images, video, audio, any file) ----------------
+
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+
+    private val fileChooser =
+        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            val callback = filePathCallback
+            filePathCallback = null
+            if (callback == null) return@registerForActivityResult
+            if (uris.isNullOrEmpty()) {
+                callback.onReceiveValue(null)
+                return@registerForActivityResult
+            }
+            // Persist read access so the page can re-read the files across reloads.
+            for (uri in uris) {
+                runCatching {
+                    contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
+            }
+            // WebView accepts content:// URIs in file inputs on modern Chromium.
+            callback.onReceiveValue(uris.toTypedArray())
+        }
+
+    // ---- Downloads (session export, file save) --------------------------------------
+
+    private var pendingDownloadUrl: String? = null
+
+    private val downloadLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+            val url = pendingDownloadUrl
+            pendingDownloadUrl = null
+            val target = uri ?: return@registerForActivityResult
+            if (url == null) return@registerForActivityResult
+            Thread {
+                runCatching {
+                    // Re-fetch from the loopback server with Basic auth (the SAF stream
+                    // is not the page's; DownloadListener only hands us the URL).
+                    val conn = URL(url).openConnection() as HttpURLConnection
+                    conn.setRequestProperty(
+                        "Authorization",
+                        "Basic " + Base64.getEncoder().encodeToString(
+                            "opencode:${config.password}".toByteArray(),
+                        ),
+                    )
+                    conn.connectTimeout = 10_000
+                    conn.readTimeout = 120_000
+                    conn.inputStream.use { input ->
+                        contentResolver.openOutputStream(target)?.use { input.copyTo(it) }
+                    }
+                    Logs.i("download saved to $target")
+                }.onFailure { Logs.e("download failed", it) }
+            }.start()
+        }
+
+    // ---- Runtime permissions (microphone for voice input in the UI) ------------------
+
+    private var pendingPermissionGrant: PermissionRequest? = null
+
+    private val audioPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val request = pendingPermissionGrant
+            pendingPermissionGrant = null
+            if (request == null) return@registerForActivityResult
+            if (!granted) {
+                request.deny()
+                return@registerForActivityResult
+            }
+            val audio = request.resources.filter { it.toString().contains("AUDIO") }.toTypedArray()
+            if (audio.isEmpty()) request.deny() else request.grant(audio)
+        }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        config = ServerConfig.get(this)
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        overlay = binding.bootOverlay
+        overlayText = binding.bootOverlayText
+        OcPlatformBridge.attach(this)
+
+        webView = WebView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                databaseEnabled = true
+                // The UI is served over http from loopback; cookies carry the session.
+                cookieEnabled = true
+                mediaPlaybackRequiresUserGesture = false
+                allowFileAccess = false
+                allowContentAccess = true
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                cacheMode = WebSettings.LOAD_DEFAULT
+                textZoom = 100
+            }
+            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.oc_background))
+            webViewClient = AppWebViewClient()
+            webChromeClient = AppWebChromeClient()
+            setDownloadListener { url, _, contentDisposition, _ ->
+                val filename = parseDownloadFilename(contentDisposition, url)
+                pendingDownloadUrl = url
+                runCatching { downloadLauncher.launch(filename) }
+                    .onFailure { Logs.e("download picker failed", it); pendingDownloadUrl = null }
+            }
+            addJavascriptInterface(OcPlatformBridge(this@MainActivity), "AndroidBridge")
+            OcPlatformBridge.registerWebView(this)
+        }
+        binding.webRoot.addView(webView)
+
+        binding.bootOverlayRetry.visibility = View.GONE
+        binding.bootOverlayRetry.setOnClickListener { startServerIfNeeded(force = true) }
+
+        handleIntent(intent)
+        CookieManager.getInstance().setAcceptCookie(true)
+        startServerIfNeeded(force = false)
+    }
+
+    private fun parseDownloadFilename(contentDisposition: String?, url: String): String {
+        contentDisposition?.let {
+            val match = Regex("filename\\*?=(?:UTF-8'')?\"?([^\";]+)\"?", RegexOption.IGNORE_CASE)
+                .find(it)
+            val name = match?.groupValues?.get(1)?.trim()
+            if (!name.isNullOrBlank()) return name
+        }
+        return URL(url).path.substringAfterLast('/').takeIf { it.isNotBlank() }
+            ?: "opencode-export-${System.currentTimeMillis()}"
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == "opencode") {
+            pendingDeepLink = data.toString()
+            Logs.i("deep link: $pendingDeepLink")
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+        if (serverUp) deliverDeepLink()
+    }
+
+    // ---- Server boot ---------------------------------------------------------------
+
+    private fun startServerIfNeeded(force: Boolean) {
+        if (force) {
+            serverUp = false
+            overlay.visibility = View.VISIBLE
+            overlayText.text = getString(R.string.server_booting)
+            binding.bootOverlayRetry.visibility = View.GONE
+            binding.bootProgress.visibility = View.VISIBLE
+        }
+        OcServerService.start(this)
+        watchServerStatus()
+    }
+
+    private fun watchServerStatus() {
+        val controller: ServerController? = OcServerService.controller(this)
+        if (controller == null) {
+            // Service not up yet; retry shortly.
+            binding.webRoot.postDelayed({ watchServerStatus() }, 250)
+            return
+        }
+        when (val status = controller.status()) {
+            ServerState.RUNNING -> {
+                if (!serverUp) {
+                    serverUp = true
+                    runOnUiThread { loadUi() }
+                }
+                overlay.visibility = View.GONE
+            }
+            ServerState.FAILED -> {
+                overlay.visibility = View.VISIBLE
+                overlayText.text = getString(R.string.server_boot_failed) +
+                    "\n" + (status.lastError ?: "")
+                binding.bootOverlayRetry.visibility = View.VISIBLE
+                binding.bootProgress.visibility = View.GONE
+            }
+            else -> {
+                overlay.visibility = View.VISIBLE
+                overlayText.text = getString(R.string.server_booting)
+                binding.webRoot.postDelayed({ watchServerStatus() }, 400)
+            }
+        }
+    }
+
+    private fun loadUi() {
+        val port = config.port
+        runOnUiThread {
+            // Pre-seed the session cookie (HMAC scheme ported from server/src/auth.ts)
+            // so the UI loads authenticated; ?auth_token= is a belt-and-braces fallback
+            // for WebView profiles that drop cookies.
+            CookieManager.getInstance().setCookie(
+                "http://127.0.0.1:$port/",
+                SessionCookie.cookieValue(config.password, port),
+            )
+            CookieManager.getInstance().flush()
+            val url = "http://127.0.0.1:$port/?${SessionCookie.authTokenQuery(config.password)}"
+            Logs.i("loading UI: $url")
+            webView.loadUrl(url)
+        }
+    }
+
+    private fun deliverDeepLink() {
+        val link = pendingDeepLink ?: return
+        pendingDeepLink = null
+        // The web UI has no protocol-handler registration inside a WebView; hand the
+        // link to the page and let its own routing consume it.
+        webView.evaluateJavascript(
+            "window.__ocAndroidDeepLink && window.__ocAndroidDeepLink(${org.json.JSONObject.quote(link)});",
+            null,
+        )
+    }
+
+    // ---- WebView clients -------------------------------------------------------------
+
+    private inner class AppWebViewClient : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val url = request.url
+            return when {
+                url.scheme == "opencode" -> {
+                    pendingDeepLink = url.toString()
+                    if (serverUp) deliverDeepLink()
+                    true
+                }
+                // Keep the app inside loopback; everything else (provider OAuth, docs)
+                // opens in the external browser so the user can complete it there.
+                url.host == "127.0.0.1" || url.host == "localhost" -> false
+                else -> {
+                    runCatching {
+                        startActivity(Intent(Intent.ACTION_VIEW, url))
+                    }.onFailure { Logs.e("could not open $url", it) }
+                    true
+                }
+            }
+        }
+
+        override fun onPageFinished(view: WebView, url: String) {
+            super.onPageFinished(view, url)
+            if (url.contains("127.0.0.1")) deliverDeepLink()
+        }
+    }
+
+    private inner class AppWebChromeClient : WebChromeClient() {
+
+        override fun onShowFileChooser(
+            view: WebView,
+            callback: ValueCallback<Array<Uri>>,
+            fileChooserParams: FileChooserParams,
+        ): Boolean {
+            if (filePathCallback != null) filePathCallback.onReceiveValue(null)
+            filePathCallback = callback
+            val accepted = fileChooserParams.acceptTypes?.takeIf { it.isNotEmpty() } ?: arrayOf("*/*")
+            return runCatching {
+                fileChooser.launch(accepted)
+                true
+            }.getOrDefault(false).also { ok ->
+                if (!ok) {
+                    callback.onReceiveValue(null)
+                    filePathCallback = null
+                }
+            }
+        }
+
+        override fun onPermissionRequest(request: PermissionRequest) {
+            val wanted = request.resources.map { it.toString() }
+            val needsAudio = wanted.any { it.contains("AUDIO") }
+            val hasAudio = ContextCompat.checkSelfPermission(
+                this@MainActivity,
+                android.Manifest.permission.RECORD_AUDIO,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (needsAudio && !hasAudio) {
+                pendingPermissionGrant = request
+                audioPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                return
+            }
+            // Grant the intersection of what the page wants and what we hold.
+            val grantable = wanted.filter { resource ->
+                resource.contains("AUDIO") && hasAudio ||
+                    resource.contains("MIDI") ||
+                    resource.contains("SYNCHRONIZED_MEDIA")
+            }
+            // Camera/video capture is not offered by this app (no CAMERA permission).
+            if (grantable.isEmpty()) request.deny() else request.grant(grantable.toTypedArray())
+        }
+
+        override fun onConsoleMessage(msg: ConsoleMessage): Boolean {
+            Logs.server("chromium: ${msg.message()} (${msg.sourceId}:${msg.lineNumber()})")
+            return true
+        }
+    }
+
+    // ---- SAF picker result (routed from OcPlatformBridge.pickDirectory) ---------------
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != OcPlatformBridge.PICK_REQUEST) return
+        val uri = if (resultCode == RESULT_OK) data?.data else null
+        bridge.onDirectoryPicked(uri)
+    }
+
+    /** Single bridge instance shared by the JS interface and the SAF picker callback. */
+    private val bridge by lazy { OcPlatformBridge(this) }
+
+    // ---- Back button / lifecycle -------------------------------------------------------
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (webView.canGoBack()) {
+            webView.goBack()
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (now - exitPromptAt < 2200) {
+            super.onBackPressed()
+            return
+        }
+        exitPromptAt = now
+        Toast.makeText(this, R.string.back_exit, Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onPause() {
+        webView.onPause()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        webView.onResume()
+        if (serverUp && webView.url == null) loadUi()
+    }
+
+    override fun onDestroy() {
+        OcPlatformBridge.unregisterWebView(webView)
+        OcPlatformBridge.detach(this)
+        binding.webRoot.removeView(webView)
+        webView.destroy()
+        super.onDestroy()
+    }
+}

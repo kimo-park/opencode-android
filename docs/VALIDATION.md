@@ -1,0 +1,49 @@
+# Source-level validation results
+
+Everything below was executed in the build environment on **2026-12-03** (Debian 13
+x86_64, Bun 1.4.5, no Android SDK/NDK/device available). Per the delivery constraints,
+**no APK was built or packaged**, and no Gradle build was run (no SDK here) — CI runs
+the Kotlin compile + unit tests on every push instead.
+
+## ✅ Verified
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Upstream patches apply to v2.4.4 | `git apply` clean on all three (`git apply --check` passed pre-apply) |
+| 2 | Server bundle builds (Bun target) | `bun run script/build-android.ts --skip-web-ui` → **624 files, 25 MB** in `dist-android`, entry `index.js` present; `target: "bun"` fixed the browser-target `child_process` failure; `@opentui/core-*` externals fixed the platform-native resolution errors; effect Scalar/Swagger stub matched verbatim to upstream `build.ts` |
+| 3 | Bundle **runs** under Bun | `bun --smol dist-android/index.js serve --hostname 127.0.0.1 --port …` → `server listening on http://127.0.0.1:<p>` |
+| 4 | API surface | `GET /openapi.json?auth_token=…` → **200**, **162 paths** under `/api/*` |
+| 5 | Auth: session cookie | Python-computed cookie (exact `auth.ts` algorithm) → `GET /api/info` → **200** `{"version":"2.4.4",…,"capabilities":{"persistentPty":true}}`; garbage cookie → **401** |
+| 6 | Auth: query + Basic | `?auth_token=base64("opencode:<pw>")` → 200; `Authorization: Basic` accepted |
+| 7 | HMAC vectors | `sign("oc-test-password","1767225600")` = `dLUPgi3Q-wgUUTc1YhAO049j7BkqKoQ2h3vXg7zWc10` — identical from the TS reference, Python, and the pinned Kotlin test vectors (`SessionCookieTest`) |
+| 8 | Payload checksums | sha256 computed 2026-12-03 from upstream assets for bun-android (arm64/x64 zips), ripgrep 15.2.0 musl (arm64/x64), opencode-pty 0.6.0 musl (arm64/x64) — pinned in `scripts/versions.env` |
+| 9 | ELF facts | bun-android zips contain bionic binaries (staging script asserts `PT_INTERP=/system/bin/linker64`); ripgrep + opencode-pty musl builds are **static, no interpreter**; arm64 variants are 16 KB-page clean (`p_align 0x10000`), x64 pty is `0x1000` (documented, LIMITATIONS #11) |
+| 10 | Empty-archive behavior | With `AppArchive.encode([])` (the `--skip-web-ui` build), `/` → 500 while API routes work — confirms the UI archive is the only missing piece for the full-UI path |
+
+## ⚠️ Build-environment constraints hit (and worked around)
+
+- **Web UI archive not built locally**: the `packages/app` vite/rolldown build exceeds
+  this container's memory (node killed at ~1.3 GB RSS twice; third attempt with
+  `--max-old-space-size=896` + minify-off thrashed the 2 GB box for ~50 min and was
+  terminated). The archive + bundle-with-archive build is wired into CI
+  (`payload-build` job, 16 GB runner, uploads `web-ui-archive` + `opencode-server-bundle`
+  artifacts). `scripts/stage-runtime.sh --with-archive <file>` consumes such an artifact.
+  **The locally-built bundle therefore contains an empty archive** — functionally
+  complete API, UI pending the CI artifact.
+- **No Android SDK/Gradle/NDK/device** in the environment → no Gradle build, no
+  instrumentation, no emulator run. Kotlin compile + unit tests are validated via CI.
+- **No swap possible** (container lacks CAP_SYS_ADMIN) — hence the memory ceiling above.
+
+## ❌ Not verifiable here (device-level, listed in LIMITATIONS/REVIEW_GUIDE)
+
+1. Bun-for-Android exec + boot on a real device (W^X analysis says the nativeLibraryDir
+   path is legal; the close_range shim covers the known startup trap).
+2. WebView rendering of the real UI archive (same archive desktop serves — expected fine).
+3. LSP/MCP server downloads + exec (W^X hazard, LIMITATIONS #9 — highest risk).
+4. bun-pty staging resolution, git-less degraded mode, fs.watch limits, OEM kills.
+
+## Reproducing the verified items
+
+See `docs/REVIEW_GUIDE.md` §5 (payload smoke test) and §2 (unit tests). The CI runs on
+every push: `patches-apply`, `kotlin-source-checks` (compile + tests), `payload-build`
+(bundle + archive artifacts). Current CI status: see the repo's Actions tab.

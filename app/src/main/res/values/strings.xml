@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OpenCode</string>
+
+    <!-- Notification channels -->
+    <string name="channel_server">Agent server</string>
+    <string name="channel_server_desc">Ongoing notification for the locally running OpenCode agent server.</string>
+    <string name="channel_general">General</string>
+    <string name="channel_general_desc">Agent notifications and task updates.</string>
+
+    <!-- Server notification -->
+    <string name="notif_starting">Starting the local agent server…</string>
+    <string name="notif_running">OpenCode agent server running on port %1$d</string>
+    <string name="notif_restarting">Restarting the agent server…</string>
+    <string name="notif_failed">Agent server failed: %1$s</string>
+    <string name="action_open">Open</string>
+    <string name="action_restart">Restart</string>
+    <string name="action_stop">Stop</string>
+
+    <!-- Main activity -->
+    <string name="server_booting">Starting the OpenCode agent server…</string>
+    <string name="server_boot_failed">The agent server failed to start.</string>
+    <string name="server_retry">Retry</string>
+    <string name="server_settings">Server settings</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Server settings</string>
+    <string name="settings_port">Server port</string>
+    <string name="settings_autostart">Start server automatically</string>
+    <string name="settings_autostart_desc">Restart the local agent server after boot or app update.</string>
+    <string name="settings_shim">close_range compatibility shim</string>
+    <string name="settings_shim_desc">Work around Android 12/12L seccomp traps that crash the Bun runtime at startup. Costs a little syscall overhead; leave enabled if the server crashes immediately on this device.</string>
+    <string name="settings_password">Server password</string>
+    <string name="settings_password_desc">Authenticates this UI against the local server. Rotating it signs out every open session.</string>
+    <string name="settings_rotate">Rotate password</string>
+    <string name="settings_start">Start server</string>
+    <string name="settings_stop">Stop server</string>
+    <string name="settings_restart">Restart server</string>
+    <string name="settings_status">Status</string>
+    <string name="settings_logs">Server logs</string>
+    <string name="settings_refresh_logs">Refresh logs</string>
+    <string name="settings_storage">Storage access</string>
+    <string name="settings_storage_desc">Allows the agent to work directly on files in shared storage (Downloads, Documents, …). Without it, use the app-private workspace and SAF import/export.</string>
+    <string name="settings_storage_open">Open storage settings</string>
+    <string name="settings_notifications">Notifications</string>
+    <string name="settings_notifications_open">Allow notifications</string>
+    <string name="settings_about">About</string>
+    <string name="settings_version">Version</string>
+
+    <!-- Permissions / misc -->
+    <string name="perm_rationale_audio">Microphone access lets the agent use voice input in the chat UI.</string>
+    <string name="back_exit">Press back again to exit</string>
+    <string name="chooser_title">Select a file</string>
+</resources>

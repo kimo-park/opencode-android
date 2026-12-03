@@ -1,0 +1,15 @@
+--- a/packages/core/src/ripgrep/binary.ts
++++ b/packages/core/src/ripgrep/binary.ts
+@@ -118,6 +118,12 @@
+       return Service.of({
+         filepath: yield* Effect.cached(
+           Effect.gen(function* () {
++            // Android staging build: an operator-provided static ripgrep (staged in the app's
++            // JNI library directory and passed via OPENCODE_RG_PATH) takes precedence over the
++            // PATH lookup and the per-platform download below.
++            const override = process.env.OPENCODE_RG_PATH?.trim()
++            if (override) return override
++
+             const system = yield* Effect.sync(() => findExecutable(process.platform === "win32" ? "rg.exe" : "rg"))
+             if (system && (yield* fs.isFile(system).pipe(Effect.orDie))) return system
+ 

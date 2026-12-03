@@ -1,0 +1,29 @@
+--- a/packages/core/src/shell/select.ts
++++ b/packages/core/src/shell/select.ts
+@@ -2,7 +2,7 @@
+ 
+ import path from "path"
+ import { readFile } from "fs/promises"
+-import { statSync } from "fs"
++import { existsSync, statSync } from "fs"
+ import { Context, Effect, Layer, Schema } from "effect"
+ import { makeLocationNode } from "@opencode/util/effect/app-node"
+ import { FSUtil } from "@opencode/util/fs-util"
+@@ -117,7 +117,7 @@
+ async function unix() {
+   const text = await readFile("/etc/shells", "utf8").catch(() => "")
+   if (text) return Array.from(new Set(text.split("\n").filter((line) => line.trim() && !line.startsWith("#"))))
+-  return ["/bin/bash", "/bin/zsh", "/bin/sh"]
++  return ["/system/bin/sh", "/bin/bash", "/bin/zsh", "/bin/sh"]
+ }
+ 
+ function select(file: string | undefined, options?: Options, opts?: { compatible?: boolean }, bin?: string) {
+@@ -142,6 +142,8 @@
+   if (process.platform === "darwin") return "/bin/zsh"
+   const bash = findExecutable("bash", bin)
+   if (bash) return bash
++  // Android has no /bin; its shell lives at /system/bin/sh (toybox-based mksh).
++  if (existsSync("/system/bin/sh")) return "/system/bin/sh"
+   return "/bin/sh"
+ }
+ 

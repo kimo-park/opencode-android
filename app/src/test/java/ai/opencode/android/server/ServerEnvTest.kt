@@ -1,0 +1,110 @@
+package ai.opencode.android.server
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * JVM unit tests for the pure server-launch builder: command shape and environment
+ * contract. These pin the integration points the rest of the port depends on:
+ *  - bun is the first command element, `serve --hostname 127.0.0.1 --port <p>` last
+ *  - OPENCODE_PASSWORD carries the auth secret (server/src/auth.ts reads it)
+ *  - staged executables are reachable via PATH (nativeLibraryDir first) and via the
+ *    OPENCODE_*_PATH overrides (patches 0001/0002)
+ *  - LD_PRELOAD only appears when the seccomp shim is enabled
+ */
+class ServerEnvTest {
+
+    private val input = ServerEnv.Input(
+        bunPath = "/data/app/~~abc/ai.opencode.android/lib/arm64/libocbun.so",
+        entryPath = "/data/user/0/ai.opencode.android/files/runtime/server/index.js",
+        runtimeDir = "/data/user/0/ai.opencode.android/files/runtime",
+        homeDir = "/data/user/0/ai.opencode.android/files/home",
+        tmpDir = "/data/user/0/ai.opencode.android/files/tmp",
+        nativeLibDir = "/data/app/~~abc/ai.opencode.android/lib/arm64",
+        password = "test-password",
+    )
+
+    @Test
+    fun commandShape() {
+        val launch = ServerEnv.build(input)
+        assertEquals(input.bunPath, launch.command[0])
+        assertEquals("--smol", launch.command[1])
+        assertEquals(input.entryPath, launch.command[2])
+        assertEquals("serve", launch.command[3])
+        assertEquals("--hostname", launch.command[4])
+        assertEquals("127.0.0.1", launch.command[5])
+        assertEquals("--port", launch.command[6])
+        assertEquals("4096", launch.command[7])
+        assertEquals(input.runtimeDir, launch.workingDir)
+    }
+
+    @Test
+    fun portIsReflected() {
+        val launch = ServerEnv.build(input.copy(port = 4097))
+        assertTrue(launch.command.contains("4097"))
+    }
+
+    @Test
+    fun coreEnvironment() {
+        val env = ServerEnv.build(input).environment
+        assertEquals("test-password", env["OPENCODE_PASSWORD"])
+        assertEquals(input.homeDir, env["HOME"])
+        assertEquals("${input.homeDir}/.local/share", env["XDG_DATA_HOME"])
+        assertEquals("${input.homeDir}/.config", env["XDG_CONFIG_HOME"])
+        assertEquals("${input.homeDir}/.cache", env["XDG_CACHE_HOME"])
+        assertEquals("${input.homeDir}/.local/state", env["XDG_STATE_HOME"])
+        assertEquals(input.tmpDir, env["TMPDIR"])
+        assertEquals("${input.homeDir}/.config/opencode", env["OPENCODE_CONFIG_DIR"])
+        assertEquals("/system/bin/sh", env["SHELL"])
+        assertEquals("xterm-256color", env["TERM"])
+        // Loopback-only binding is asserted by the command; the env must not contain a
+        // stray host override.
+        assertFalse(env.keys.any { it.contains("HOST") && it != "OPENCODE_CONFIG_DIR" })
+    }
+
+    @Test
+    fun pathPrefersNativeLibraryDir() {
+        val env = ServerEnv.build(input).environment
+        val path = env["PATH"] ?: error("PATH missing")
+        val parts = path.split(":")
+        assertEquals(input.nativeLibDir, parts[0])
+        assertTrue("${input.homeDir}/bin" in parts)
+        assertTrue("/system/bin" in parts)
+        assertTrue("/system/xbin" in parts)
+    }
+
+    @Test
+    fun stagedExecutablesAreWiredThrough() {
+        val env = ServerEnv.build(
+            input.copy(
+                ptyBinPath = "/data/app/~~abc/ai.opencode.android/lib/arm64/libocpty.so",
+                rgPath = "/data/app/~~abc/ai.opencode.android/lib/arm64/libocrg.so",
+                gitPath = "/data/app/~~abc/ai.opencode.android/lib/arm64/libocgit.so",
+            ),
+        ).environment
+        // binary.bun.ts resolveBinary() prefers OPENCODE_PTY_BIN.
+        assertEquals("/data/app/~~abc/ai.opencode.android/lib/arm64/libocpty.so", env["OPENCODE_PTY_BIN"])
+        // patches/0001 + 0002 read these overrides before any download attempt.
+        assertEquals("/data/app/~~abc/ai.opencode.android/lib/arm64/libocrg.so", env["OPENCODE_RG_PATH"])
+        assertEquals("/data/app/~~abc/ai.opencode.android/lib/arm64/libocgit.so", env["OPENCODE_GIT_PATH"])
+    }
+
+    @Test
+    fun shimOnlyWhenEnabled() {
+        val withoutShim = ServerEnv.build(input).environment
+        assertFalse(withoutShim.containsKey("LD_PRELOAD"))
+
+        val withShim = ServerEnv.build(
+            input.copy(shimPath = "/data/app/~~abc/ai.opencode.android/lib/arm64/libocshim.so"),
+        ).environment
+        assertEquals("/data/app/~~abc/ai.opencode.android/lib/arm64/libocshim.so", withShim["LD_PRELOAD"])
+    }
+
+    @Test
+    fun extraPathDirsAreIncluded() {
+        val env = ServerEnv.build(input.copy(extraPathDirs = listOf("/data/extra/bin"))).environment
+        assertTrue(env["PATH"]!!.split(":").contains("/data/extra/bin"))
+    }
+}

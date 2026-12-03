@@ -1,0 +1,14 @@
+--- a/packages/core/src/util/git-executable.ts
++++ b/packages/core/src/util/git-executable.ts
+@@ -37,6 +37,11 @@
+     exists?: (file: string) => boolean
+   },
+ ) {
++  // Android staging build: prefer an operator-provided static git binary (staged in the app's
++  // JNI library directory and passed via OPENCODE_GIT_PATH) over whatever is on PATH.
++  const override = process.env.OPENCODE_GIT_PATH?.trim()
++  if (override) return override
++
+   if (platform === "win32") return resolved ? path.resolve(resolved) : "git"
+   if (platform !== "darwin" || !resolved) return "git"
+   const full = path.posix.resolve(resolved)

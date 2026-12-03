@@ -1,0 +1,227 @@
+package ai.opencode.android
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.text.InputType
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import ai.opencode.android.server.OcServerService
+import ai.opencode.android.server.ServerConfig
+import ai.opencode.android.server.ServerConstants
+import ai.opencode.android.server.ServerState
+
+/**
+ * Deliberately utilitarian settings screen (built programmatically, no XML layout):
+ * port, autostart, seccomp shim toggle, password rotation, server control, live log
+ * tail, and the two runtime-permission shortcuts (notifications, all-files access).
+ *
+ * The product UI lives in the WebView; this screen only exists for things the web UI
+ * cannot do from inside a sandboxed page.
+ */
+class SettingsActivity : AppCompatActivity() {
+
+    private lateinit var config: ServerConfig
+    private lateinit var statusText: TextView
+    private lateinit var logText: TextView
+    private lateinit var portInput: EditText
+    private lateinit var passwordView: TextView
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val refreshRunnable = object : Runnable {
+        override fun run() {
+            refresh()
+            handler.postDelayed(this, 1500)
+        }
+    }
+
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        config = ServerConfig.get(this)
+        title = getString(R.string.settings_title)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 48, 48, 48)
+        }
+        setContentView(ScrollView(this).apply { addView(root) })
+
+        // ---- Status ----
+        statusText = TextView(this).apply {
+            textSize = 14f
+            setPadding(0, 8, 0, 24)
+        }
+        root.addView(statusText)
+
+        // ---- Port + apply ----
+        portInput = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(config.port.toString())
+            hint = getString(R.string.settings_port)
+        }
+        root.addView(labeledRow(getString(R.string.settings_port), portInput))
+        root.addView(buttonRow(getString(R.string.settings_restart)) {
+            config.port = portInput.text.toString().toIntOrNull() ?: ServerConfig.DEFAULT_PORT
+            OcServerService.start(this, OcServerService.ACTION_RESTART)
+        })
+
+        // ---- Autostart ----
+        root.addView(
+            switchRow(
+                getString(R.string.settings_autostart),
+                config.autoStart,
+                getString(R.string.settings_autostart_desc),
+            ) { on -> config.autoStart = on },
+        )
+
+        // ---- Shim ----
+        root.addView(
+            switchRow(
+                getString(R.string.settings_shim),
+                config.shimEnabled,
+                getString(R.string.settings_shim_desc),
+            ) { on -> config.shimEnabled = on },
+        )
+
+        // ---- Password ----
+        passwordView = TextView(this).apply {
+            text = "••••••••••••••••••••"
+            textSize = 14f
+        }
+        root.addView(labeledRow(getString(R.string.settings_password), passwordView))
+        root.addView(buttonRow(getString(R.string.settings_rotate)) {
+            config.rotatePassword()
+            passwordView.text = config.password
+            OcServerService.start(this, OcServerService.ACTION_RESTART)
+        })
+
+        // ---- Server control ----
+        root.addView(
+            LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(button(getString(R.string.settings_start)) { OcServerService.start(this@SettingsActivity) })
+                addView(button(getString(R.string.settings_stop)) {
+                    OcServerService.start(this@SettingsActivity, OcServerService.ACTION_STOP)
+                })
+            },
+        )
+
+        // ---- Permissions ----
+        root.addView(buttonRow(getString(R.string.settings_notifications_open)) {
+            notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        })
+        root.addView(buttonRow(getString(R.string.settings_storage_open)) {
+            runCatching {
+                startActivity(
+                    Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+                        .setData(Uri.parse("package:$packageName")),
+                )
+            }.onFailure {
+                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
+        })
+
+        // ---- Logs ----
+        root.addView(TextView(this).apply {
+            text = getString(R.string.settings_logs)
+            textSize = 15f
+            setPadding(0, 32, 0, 8)
+        })
+        root.addView(buttonRow(getString(R.string.settings_refresh_logs)) { refresh() })
+        logText = TextView(this).apply {
+            textSize = 10f
+            setTextIsSelectable(true)
+        }
+        root.addView(logText)
+
+        // ---- About ----
+        root.addView(TextView(this).apply {
+            text = getString(R.string.settings_version) + ": " + BuildConfig.VERSION_NAME +
+                " (upstream opencode " + ServerConstants.UPSTREAM_VERSION + ")"
+            textSize = 12f
+            setPadding(0, 48, 0, 0)
+        })
+
+        handler.post(refreshRunnable)
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(refreshRunnable)
+        super.onDestroy()
+    }
+
+    private fun refresh() {
+        val controller = OcServerService.controller(this)
+        val status = controller?.status()
+        statusText.text = when (status?.state) {
+            ServerState.RUNNING ->
+                "RUNNING — http://127.0.0.1:${status.port} (pid ${status.pid}, up ${status.uptimeMillis / 1000}s)"
+            ServerState.STARTING -> "STARTING…"
+            ServerState.RESTARTING -> "RESTARTING… (attempt ${status?.restartCount ?: 0})"
+            ServerState.FAILED -> "FAILED: ${status?.lastError}"
+            else -> "STOPPED"
+        }
+        logText.text = controller?.logTail(120)?.ifEmpty { "(no log output yet)" } ?: "(no server running)"
+    }
+
+    // ---- tiny layout helpers ----------------------------------------------------------
+
+    private fun labeledRow(label: String, view: View): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 16, 0, 16)
+            addView(TextView(this@SettingsActivity).apply { text = label; textSize = 13f })
+            addView(view)
+        }
+
+    private fun switchRow(
+        label: String,
+        checked: Boolean,
+        description: String,
+        onChange: (Boolean) -> Unit,
+    ): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 24, 0, 8)
+            val column = LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                addView(TextView(this@SettingsActivity).apply { text = label; textSize = 15f })
+                addView(TextView(this@SettingsActivity).apply { text = description; textSize = 12f })
+            }
+            addView(column)
+            addView(
+                Switch(this@SettingsActivity).apply {
+                    isChecked = checked
+                    setOnCheckedChangeListener { _, isChecked -> onChange(isChecked) }
+                },
+            )
+        }
+
+    private fun button(text: String, onClick: () -> Unit): Button =
+        Button(this).apply {
+            this.text = text
+            setOnClickListener { onClick() }
+        }
+
+    private fun buttonRow(text: String, onClick: () -> Unit): Button =
+        button(text, onClick).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).also { it.setMargins(0, 12, 0, 12) }
+        }
+}

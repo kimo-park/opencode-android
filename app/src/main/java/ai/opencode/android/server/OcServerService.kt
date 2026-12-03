@@ -1,0 +1,153 @@
+package ai.opencode.android.server
+
+import android.app.Notification
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.os.IBinder
+import android.os.PowerManager
+import androidx.core.app.NotificationCompat
+import ai.opencode.android.MainActivity
+import ai.opencode.android.OcApp
+import ai.opencode.android.R
+
+/**
+ * Foreground service that owns the local OpenCode server for the lifetime of the app.
+ *
+ * Android 14+ requires a foreground-service type; `specialUse` with a subtype property is
+ * the correct classification for "runs a local agent server on the device". A partial wake
+ * lock is held while the server runs so agentic work survives screen-off; this is a
+ * battery trade-off the user controls by stopping the server.
+ */
+class OcServerService : Service() {
+
+    private lateinit var controller: ServerController
+    private lateinit var config: ServerConfig
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        config = ServerConfig.get(this)
+        controller = ServerController(this, config) { onStatus(it) }
+        instance = this
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Android 8+ requires startForeground() within seconds of startForegroundService();
+        // Android 14+ requires the declared foregroundServiceType (specialUse).
+        val fgsType = if (android.os.Build.VERSION.SDK_INT >= 34) {
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        } else {
+            0
+        }
+        startForeground(NOTIFICATION_ID, buildNotification(getString(R.string.notif_starting), ServerState.STARTING), fgsType)
+
+        when (intent?.action) {
+            ACTION_STOP -> {
+                controller.stop()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_RESTART -> {
+                showNotification(buildNotification(getString(R.string.notif_restarting), ServerState.RESTARTING))
+                controller.restart()
+            }
+            else -> {
+                controller.start()
+            }
+        }
+        return START_STICKY
+    }
+
+    private fun onStatus(status: ServerStatus) {
+        val text = when (status.state) {
+            ServerState.RUNNING -> getString(R.string.notif_running, status.port)
+            ServerState.STARTING -> getString(R.string.notif_starting)
+            ServerState.RESTARTING -> getString(R.string.notif_restarting)
+            ServerState.FAILED -> getString(R.string.notif_failed, status.lastError ?: "?")
+            ServerState.STOPPED -> return
+        }
+        showNotification(buildNotification(text, status.state))
+        if (status.state == ServerState.RUNNING || status.state == ServerState.FAILED) {
+            if (status.state == ServerState.RUNNING) acquireWakeLock() else releaseWakeLock()
+        }
+    }
+
+    private fun showNotification(notification: Notification) {
+        getSystemService(android.app.NotificationManager::class.java)
+            .notify(NOTIFICATION_ID, notification)
+    }
+
+    private fun buildNotification(text: String, state: ServerState): Notification {
+        val openIntent = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val stopIntent = servicePendingIntent(ACTION_STOP)
+        val restartIntent = servicePendingIntent(ACTION_RESTART)
+        return NotificationCompat.Builder(this, OcApp.CHANNEL_SERVER)
+            .setSmallIcon(R.drawable.ic_stat_opencode)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(text)
+            .setOngoing(true)
+            .setSilent(true)
+            .setContentIntent(openIntent)
+            .addAction(0, getString(R.string.action_open), openIntent)
+            .apply {
+                if (state != ServerState.STOPPED) addAction(0, getString(R.string.action_restart), restartIntent)
+                addAction(0, getString(R.string.action_stop), stopIntent)
+            }
+            .build()
+    }
+
+    private fun servicePendingIntent(action: String): PendingIntent {
+        val intent = Intent(this, OcServerService::class.java).setAction(action)
+        return PendingIntent.getService(
+            this, action.hashCode(), intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "opencode:server").apply {
+            setReferenceCounted(false)
+            acquire()
+        }
+    }
+
+    private fun releaseWakeLock() {
+        runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
+        wakeLock = null
+    }
+
+    override fun onDestroy() {
+        controller.stop()
+        releaseWakeLock()
+        instance = null
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        const val ACTION_START = "ai.opencode.android.action.START"
+        const val ACTION_STOP = "ai.opencode.android.action.STOP"
+        const val ACTION_RESTART = "ai.opencode.android.action.RESTART"
+        private const val NOTIFICATION_ID = 1001
+
+        @Volatile
+        var instance: OcServerService? = null
+            private set
+
+        fun controller(context: Context): ServerController? = instance?.controller
+
+        fun start(context: Context, action: String = ACTION_START) {
+            val intent = Intent(context, OcServerService::class.java).setAction(action)
+            context.startForegroundService(intent)
+        }
+    }
+}

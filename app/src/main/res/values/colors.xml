@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Matches the OpenCode web UI dark background to avoid a white flash before WebView paints. -->
+    <color name="oc_background">#FF18181B</color>
+    <color name="oc_accent">#FF7AA2F7</color>
+    <color name="ic_launcher_background">#FF18181B</color>
+</resources>

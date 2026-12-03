@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# This repo deliberately NEVER packages an APK/AAB. CI is limited to source-level
+# validation: patch applicability, Kotlin compilation, JVM unit tests, and (in a
+# separate heavy job) the JS bundle + web UI archive build, uploaded as artifacts.
+
+jobs:
+  patches-apply:
+    name: Compat patches apply cleanly to upstream v2.4.4
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Clone upstream at the pinned tag
+        run: git clone --depth 1 --branch v2.4.4 https://github.com/anomalyco/opencode.git /tmp/opencode
+      - name: Apply patches/
+        run: |
+          cd /tmp/opencode
+          for p in "$GITHUB_WORKSPACE"/patches/*.patch; do
+            echo "applying $p"
+            git apply --verbose "$p"
+          done
+      - name: Verify the Android seams exist
+        run: |
+          cd /tmp/opencode
+          grep -q "OPENCODE_RG_PATH" packages/core/src/ripgrep/binary.ts
+          grep -q "OPENCODE_GIT_PATH" packages/core/src/util/git-executable.ts
+          grep -q "/system/bin/sh" packages/core/src/shell/select.ts
+
+  kotlin-source-checks:
+    name: Kotlin compile + JVM unit tests (no packaging)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Ensure Android SDK platform 35
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+          "$SDKM" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+      - name: Unit tests + compile (NDK shim skipped here — pure C, built via externalNativeBuild when an NDK is present)
+        run: ./gradlew --no-daemon -Poc.build.shim=false :app:testDebugUnitTest :app:compileReleaseKotlin
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-report
+          path: app/build/reports/tests/
+          if-no-files-found: ignore
+
+  payload-build:
+    name: Build server bundle + web UI archive (artifact only)
+    runs-on: ubuntu-latest # 16 GB RAM — the vite step that OOMs on 2 GB machines fits here
+    needs: [patches-apply]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+      - name: Clone upstream + apply patches + stage build scripts
+        run: |
+          git clone --depth 1 --branch v2.4.4 https://github.com/anomalyco/opencode.git /tmp/opencode
+          cd /tmp/opencode
+          for p in "$GITHUB_WORKSPACE"/patches/*.patch; do git apply "$p"; done
+          cp "$GITHUB_WORKSPACE"/scripts/build-android.ts packages/cli/script/
+          cp "$GITHUB_WORKSPACE"/scripts/build-app-archive.ts packages/cli/script/
+      - name: Install dependencies
+        run: cd /tmp/opencode && bun install
+      - name: Build web UI archive
+        run: |
+          cd /tmp/opencode/packages/cli
+          OPENCODE_CHANNEL=latest OPENCODE_VERSION=2.4.4 \
+            bun run script/build-app-archive.ts --out=.cache/bun-app-archive-android.bin
+      - name: Build server bundle (embeds the archive)
+        run: |
+          cd /tmp/opencode/packages/cli
+          OPENCODE_CHANNEL=latest OPENCODE_VERSION=2.4.4 \
+            OPENCODE_APP_ARCHIVE=.cache/bun-app-archive-android.bin \
+            bun run script/build-android.ts --outdir=dist-android
+      - name: Upload server bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: opencode-server-bundle
+          path: /tmp/opencode/packages/cli/dist-android/
+      - name: Upload web UI archive artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-ui-archive
+          path: /tmp/opencode/packages/cli/.cache/bun-app-archive-android.bin
