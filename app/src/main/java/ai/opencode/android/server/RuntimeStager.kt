@@ -26,6 +26,15 @@ class RuntimeStager(private val context: Context) {
         /** Pure predicate, unit-tested: re-extract when the staged version differs. */
         fun planStaging(stagedVersion: String?, expectedVersion: String?): Boolean =
             expectedVersion != null && stagedVersion != expectedVersion
+
+        /**
+         * Pure predicate, unit-tested: AssetManager.list() returns null for a file
+         * path — but some platform versions return an empty array instead. Only a
+         * non-null, non-empty listing means "directory"; everything else must be
+         * copied as a file, or payload files would extract as empty directories.
+         */
+        fun assetListingIsDirectory(listing: Array<String>?): Boolean =
+            listing != null && listing.isNotEmpty()
     }
 
     fun expectedVersion(): String =
@@ -71,7 +80,7 @@ class RuntimeStager(private val context: Context) {
             val childAsset = "$assetPath/$child"
             val childTarget = File(target, child)
             val sub = context.assets.list(childAsset)
-            if (sub != null) {
+            if (assetListingIsDirectory(sub)) {
                 childTarget.mkdirs()
                 copyAssetDir(childAsset, childTarget, onFile)
             } else {
