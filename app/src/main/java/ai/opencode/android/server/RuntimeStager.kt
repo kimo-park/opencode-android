@@ -2,6 +2,8 @@ package ai.opencode.android.server
 
 import android.content.Context
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * Extracts the staged OpenCode runtime payload from APK assets into app-private storage.
@@ -35,7 +37,31 @@ class RuntimeStager(private val context: Context) {
          */
         fun assetListingIsDirectory(listing: Array<String>?): Boolean =
             listing != null && listing.isNotEmpty()
+
+        // Exact published .2/.3 module: do not modify a different or user-edited file.
+        internal const val LEGACY_ARCHIVE_MODULE = "// @bun\nimport{readFileSync as a}from\"fs\";var s=\"./bun-app-archive-android-zv38qpks.bin\";var i=()=>a(s);export{i as default};\n"
+        internal const val FIXED_ARCHIVE_MODULE = "// @bun\nimport{readFileSync as a}from\"fs\";var s=\"./bun-app-archive-android-zv38qpks.bin\";var i=()=>a(new URL(s,import.meta.url));export{i as default};\n"
+
+        internal fun fixLegacyUiArchiveModule(module: File) {
+            if (!module.exists()) return // A different bundle may already use the corrected loader.
+            when (module.readText()) {
+                FIXED_ARCHIVE_MODULE -> return
+                LEGACY_ARCHIVE_MODULE -> {
+                    val temporary = File.createTempFile("archive-loader-", ".tmp", module.parentFile)
+                    try {
+                        temporary.writeText(FIXED_ARCHIVE_MODULE)
+                        Files.move(temporary.toPath(), module.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                    } finally {
+                        temporary.delete()
+                    }
+                }
+                else -> error("Cannot safely update the web UI archive loader: ${module.name} was modified")
+            }
+        }
     }
+
+    /** Patch only the known old archive loader, without restaging or deleting runtime data. */
+    fun fixLegacyUiArchive() = fixLegacyUiArchiveModule(File(runtimeDir, "server/chunk-0cpbzqq1.js"))
 
     fun expectedVersion(): String =
         context.assets.open("runtime/VERSION").bufferedReader().use { it.readText().trim() }

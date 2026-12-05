@@ -11,8 +11,8 @@ internal fun configurePtySocketDirectory(environment: MutableMap<String, String>
     environment["OPENCODE_PTY_SOCKET_DIR"] = tmpDir.absolutePath
 }
 
-// Bundled UI files are resolved relative to the server process working directory.
-internal fun serverWorkingDirectory(entry: File): File = requireNotNull(entry.parentFile)
+// Keep the default project separate from the app's staged runtime and its assets.
+internal fun serverWorkingDirectory(homeDir: File): File = File(homeDir, "workspace")
 
 // A listening socket or an HTTP error page is not a usable UI.
 internal fun uiResponseError(statusCode: Int, contentType: String?): String? = when {
@@ -257,6 +257,7 @@ class ServerController(
         val stager = RuntimeStager(context)
         try {
             if (stager.needsStaging()) stager.ensureStaged { appendLog(it) }
+            stager.fixLegacyUiArchive()
         } catch (t: Throwable) {
             lastError = "Runtime staging failed: ${t.message ?: t.toString()}"
             appendLog(lastError!!)
@@ -299,9 +300,13 @@ class ServerController(
         pb.environment().clear()
         pb.environment().putAll(launch.environment)
         configurePtySocketDirectory(pb.environment(), tmpDir)
-        // The bundled UI archive is read using a path relative to the process
-        // working directory. It is packaged alongside the server entry point.
-        pb.directory(serverWorkingDirectory(entry))
+        // The UI archive is resolved relative to its module, not the project cwd.
+        val workspace = serverWorkingDirectory(homeDir)
+        if (!workspace.isDirectory && !workspace.mkdirs()) {
+            lastError = "Cannot create the default workspace at ${workspace.absolutePath}"
+            return SpawnOutcome.PERMANENT
+        }
+        pb.directory(workspace)
         pb.redirectErrorStream(true)
         appendLog("spawn: ${launch.command.joinToString(" ")}")
         val proc = pb.start()

@@ -1,11 +1,41 @@
 package ai.opencode.android.server
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.file.Files
 
 /** Pure predicate behind RuntimeStager: when must the payload be re-extracted? */
 class RuntimeStagerTest {
+
+    @Test
+    fun archiveMigrationPreservesOtherFilesAndIsIdempotent() {
+        val root = Files.createTempDirectory("runtime-migration").toFile()
+        try {
+            val module = root.resolve("chunk-0cpbzqq1.js").apply { writeText(RuntimeStager.LEGACY_ARCHIVE_MODULE) }
+            val gitData = root.resolve(".git/config").apply { parentFile!!.mkdirs(); writeText("preserve me") }
+            RuntimeStager.fixLegacyUiArchiveModule(module)
+            RuntimeStager.fixLegacyUiArchiveModule(module)
+            assertEquals(RuntimeStager.FIXED_ARCHIVE_MODULE, module.readText())
+            assertEquals("preserve me", gitData.readText())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun archiveMigrationNeverOverwritesAnEditedModule() {
+        val root = Files.createTempDirectory("runtime-migration").toFile()
+        try {
+            val module = root.resolve("chunk-0cpbzqq1.js").apply { writeText("user changes") }
+            assertThrows(IllegalStateException::class.java) { RuntimeStager.fixLegacyUiArchiveModule(module) }
+            assertEquals("user changes", module.readText())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 
     @Test
     fun restagesWhenVersionDiffers() {

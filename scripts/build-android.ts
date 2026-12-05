@@ -88,7 +88,7 @@ const appAssetsPlugin: BunPlugin = {
       // Embedded as a file, not a string: its bytes go into the bundle output once.
       contents: `import { readFileSync } from "node:fs"
 import archive from ${JSON.stringify(appArchive.replaceAll("\\", "/"))} with { type: "file" }
-export default () => readFileSync(archive)`,
+export default () => readFileSync(new URL(archive, import.meta.url))`,
     }))
   },
 }

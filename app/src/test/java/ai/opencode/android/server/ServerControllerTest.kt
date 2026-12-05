@@ -15,9 +15,9 @@ class ServerControllerTest {
     }
 
     @Test
-    fun workingDirectoryContainsServerEntryAndUiArchive() {
-        val entry = File("/data/user/0/app/files/runtime/server/index.js")
-        assertEquals(File("/data/user/0/app/files/runtime/server"), serverWorkingDirectory(entry))
+    fun workingDirectoryIsSeparateFromRuntime() {
+        val home = File("/data/user/0/app/files/home")
+        assertEquals(File("/data/user/0/app/files/home/workspace"), serverWorkingDirectory(home))
     }
 
     @Test
