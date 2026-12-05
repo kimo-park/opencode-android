@@ -1,9 +1,6 @@
 # Building OpenCode for Android
 
-> **Scope note:** this repo deliberately does not ship an APK. Everything below produces
-> *source-verified* artifacts: a JS runtime bundle, a web UI archive, and (if you choose)
-> a debug APK built locally. Do not treat a successful Gradle build as proof the runtime
-> works on a device — see docs/VALIDATION.md for what has and hasn't been verified.
+> Debug APKs are available on the [Releases page](https://github.com/kimo-park/opencode-android/releases). The instructions below are for building from source; CI produces payload artifacts but does not package APKs. A successful Gradle build alone does not prove device functionality—see [validation](VALIDATION.md).
 
 ## Prerequisites
 
@@ -53,15 +50,16 @@ scripts/stage-runtime.sh --opencode-src /path/to/opencode --with-archive web-ui-
 
 ## Step 3 — build (optional, local only)
 
-For a normal dev machine (JDK 17+, ~2 GB free disk), the two helper scripts do
-everything in order — they provision a private Android SDK outside the repo and
-then assemble an APK:
+For a normal dev machine (JDK 17+, ~2 GB free disk), provision the Android SDK outside the repo, stage the runtime as described in Step 2, then assemble an APK:
 
 ```bash
+mkdir -p ~/android-sdk/cmdline-tools
 scripts/android-local-toolchain.sh ~/android-sdk   # cmdline-tools + platform 35 + build-tools 35
 export ANDROID_HOME=~/android-sdk
-scripts/android-build.sh debug                     # stages the payload if needed, then :app:assembleDebug
+scripts/android-build.sh debug                     # requires the runtime to be staged first
 ```
+
+The toolchain helper can exit during license acceptance because it uses `yes` with `pipefail`. If it does, run `~/android-sdk/cmdline-tools/latest/bin/sdkmanager --licenses` and then `~/android-sdk/cmdline-tools/latest/bin/sdkmanager --install 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0'` manually.
 
 To also build the optional `close_range` LD_PRELOAD shim (Termux-style seccomp
 safety net for Android 12–12L; needs NDK r27 + cmake, ~4 GB extra):
@@ -74,13 +72,11 @@ OC_BUILD_SHIM=true scripts/android-build.sh release
 Or drive Gradle directly:
 
 ```bash
-./gradlew :app:assembleDebug          # debug APK for sideloading — your choice, not shipped here
-./gradlew :app:testDebugUnitTest      # JVM unit tests (no device/SDK runtime needed)
+./gradlew -Poc.build.shim=false :app:assembleDebug     # local debug APK, without the optional shim
+./gradlew -Poc.build.shim=false :app:testDebugUnitTest # JVM tests; Android SDK required, no device needed
 ```
 
-`android-build.sh` refuses to run without `ANDROID_HOME` — CI never packages
-APKs (see LIMITATIONS.md), and this repo intentionally ships no SDK config.
-Release builds are unsigned on purpose (no signing config in-repo).
+`android-build.sh` requires `ANDROID_HOME` and a staged payload. CI does not package APKs; debug APKs have been built locally and published as pre-releases. Gradle release builds are unsigned by default (no release signing config in-repo). Debug keys are machine-specific: builds signed with different keys cannot update each other without uninstalling the old app, which deletes its private data.
 
 ## Payload versioning
 

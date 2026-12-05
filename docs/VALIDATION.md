@@ -1,11 +1,17 @@
-# Source-level validation results
+# Validation
 
-Everything below was executed in the build environment on **2026-12-03** (Debian 13
-x86_64, Bun 1.4.5, no Android SDK/NDK/device available). Per the delivery constraints,
-**no APK was built or packaged**, and no Gradle build was run (no SDK here) — CI runs
-the Kotlin compile + unit tests on every push instead.
+## Current status
 
-## ✅ Verified
+- `v2.4.4-android.2` was installed on one Android phone: the interface loaded and a basic chat received a reply. This is a limited user-reported test, not comprehensive device validation.
+- Both debug APKs were built locally; 25 JVM unit tests passed and release Kotlin compiled. The APKs were published as a GitHub pre-release.
+- The blank-page issue in `v2.4.4-android.1` was reproduced on a computer as HTTP 500 caused by the UI archive's relative path. With the corrected working directory, Bun 1.4.4 served the page and JavaScript assets successfully; a session cookie authenticated an API request, and a request without it was rejected.
+- Android file operations, shell commands, skills, LSP/MCP, PTY behavior, long-running tasks, and broader device compatibility remain unverified or incompletely tested.
+
+## Historical source-level validation (2026-12-03)
+
+The following results describe the original Debian 13 x86_64 build environment with Bun 1.4.5. At that time there was no Android SDK or test device in that environment and no APK had been built. This historical snapshot predates the APK releases and phone test above.
+
+### Verified at that time
 
 | # | Check | Result |
 |---|---|---|
@@ -23,7 +29,7 @@ the Kotlin compile + unit tests on every push instead.
 | 12 | **CI-built payload serves the real UI** | CI `payload-build` artifacts (run 47190329728) staged via the same script; serving the CI bundle under desktop Bun: `GET /` → **200 text/html 9730 bytes** (the real SolidJS `index.html`), `GET /_assets/index-*.js` → **200**, `GET /api/info` → **200** `{"version":"2.4.4",…}` with a Python-computed session cookie |
 | 13 | **CI green: compile + unit tests** | Run 47193812619 (commit `02a5bdf`): all three jobs ✅ — `patches-apply`, `kotlin-source-checks` (`:app:testDebugUnitTest` + `:app:compileReleaseKotlin`, BUILD SUCCESSFUL), `payload-build`. The Kotlin sources compile cleanly against `android.jar` + Kotlin 2.x; two platform quirks were fixed along the way and are commented in-code: `android.jar`'s `java.lang.Process` has no `pid()` (reflection used, display-only), and `ConsoleMessage`'s `sourceId()`/`lineNumber()` are plain methods, not JavaBean getters |
 
-## ⚠️ Build-environment constraints hit (and worked around)
+### Historical build-environment constraints
 
 - **Web UI archive not built locally**: the `packages/app` vite/rolldown build exceeds
   this container's memory (node killed at ~1.3 GB RSS twice; third attempt with
@@ -37,11 +43,13 @@ the Kotlin compile + unit tests on every push instead.
   instrumentation, no emulator run. Kotlin compile + unit tests are validated via CI
   (green as of run 47193812619 — item 13). For local packaging, `scripts/
   android-local-toolchain.sh` + `scripts/android-build.sh` provision an SDK outside
-  the repo and assemble an APK (docs/BUILDING.md step 3); neither script nor CI
-  produces a signed/shipped binary.
+  the repo and assemble an APK (docs/BUILDING.md step 3). CI does not package APKs;
+  debug-signed APKs have since been built locally and published.
 - **No swap possible** (container lacks CAP_SYS_ADMIN) — hence the memory ceiling above.
 
-## ❌ Not verifiable here (device-level, listed in LIMITATIONS/REVIEW_GUIDE)
+### Device-level checks outstanding at the time
+
+Items 1 and 2 below were subsequently observed to work in one basic phone test; the other checks still require further validation.
 
 1. Bun-for-Android exec + boot on a real device (W^X analysis says the nativeLibraryDir
    path is legal; the close_range shim covers the known startup trap).

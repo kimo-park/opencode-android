@@ -1,85 +1,88 @@
-# OpenCode for Android — standalone on-device agent runtime
+# OpenCode for Android
 
-A standalone Android port of [OpenCode](https://github.com/anomalyco/opencode) (upstream **v2.4.4**): the real agent runtime — Bun-based server, SolidJS web UI, sessions, tools, command execution — running **locally on the phone**. No PC, no remote server, no simulation. Root is never required.
+**Run the [OpenCode](https://github.com/anomalyco/opencode) AI coding agent on your Android phone.** This independent Android port runs the OpenCode server on the device and displays its web interface in an Android app—no separate computer, remote server, root, or Termux installation required.
 
-> **Status: source-complete, pending device validation.** This repository is delivered for independent source review (start with [docs/REVIEW_GUIDE.md](docs/REVIEW_GUIDE.md)). No APK is packaged here by design; [docs/BUILDING.md](docs/BUILDING.md) explains how to produce the runtime payload and build from source.
+[Download the Android APK](https://github.com/kimo-park/opencode-android/releases/tag/v2.4.4-android.2) · [Report a problem](https://github.com/kimo-park/opencode-android/issues) · [Build from source](docs/BUILDING.md) · [Known limitations](docs/LIMITATIONS.md)
 
-## What this is
+> [!IMPORTANT]
+> **Early pre-release:** the app has been opened on one Android phone and a basic chat exchange worked. Many features, devices, and longer workflows still need testing. The available APKs are debug-signed and intended for sideloading and testing—not Google Play.
 
-```
-┌─────────────────────────── Android app (no root) ───────────────────────────┐
-│  MainActivity (WebView)                                                     │
-│    └─ http://127.0.0.1:<port>  ← the REAL OpenCode web UI (SolidJS SPA,     │
-│         served by the server from its embedded archive — unmodified         │
-│         upstream packages/app code)                                         │
-│    └─ window.AndroidBridge → OcPlatformBridge (SAF picking, notifications,  │
-│         server control, downloads, deep links)                              │
-│                                                                             │
-│  OcServerService (foreground service, "specialUse", partial wake lock)      │
-│    └─ exec: nativeLibraryDir/libocbun.so  = official Bun-for-Android        │
-│         └─ runs assets/runtime/server/index.js  = upstream CLI/server       │
-│            bundled for the `bun` target (scripts/build-android.ts)          │
-│         ├─ spawns libocrg.so  (static musl ripgrep, OPENCODE_RG_PATH)       │
-│         ├─ spawns libocpty.so (static musl opencode-pty, OPENCODE_PTY_BIN)  │
-│         ├─ /system/bin/sh     (patched shell fallback, patches/0003)        │
-│         └─ optional LD_PRELOAD libocshim.so (close_range emulation for      │
-│            Android 12/12L zygote seccomp — NDK-built, toggleable)           │
-│                                                                             │
-│  All state under /data/data/ai.opencode.android: home/, runtime/, tmp/,     │
-│  logs/. Loopback-only HTTP server with per-install password auth (upstream  │
-│  scheme; a Kotlin HMAC port pre-seeds the WebView session cookie).          │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
+This is a community project, not an official OpenCode app and not affiliated with or endorsed by the OpenCode team.
 
-Upstream code is reused as-is wherever possible: `packages/core`, `packages/server`, `packages/ai`, `packages/data`, `packages/app` (UI), `packages/ui`, and the CLI entrypoint are **unmodified except for three small compat patches** (below). The Android layer is: a Kotlin shell (~10 files), three upstream patches, two build scripts, one C shim, and Gradle glue.
+## What it does
 
-## Repository layout
+- **Runs the server on your phone.** The app bundles Bun for Android and a build of the OpenCode server; it connects to the local server at `127.0.0.1`.
+- **Shows the OpenCode web interface.** A WebView displays the upstream interface, including chat, sessions and model selection.
+- **Keeps server controls accessible.** Use **Server settings** in the app to view status and logs, change the port, or stop and restart the server.
+- **Works without a separate server.** It is a standalone port, rather than a mobile client that requires a server on another computer.
 
-| Path | What it is |
-|---|---|
-| `app/src/main/java/ai/opencode/android/` | Kotlin app shell (activities, foreground service, server controller, session-cookie port, JS bridge) |
-| `app/src/main/cpp/` | `close_range` LD_PRELOAD shim (NDK, C) |
-| `app/src/main/res/`, `AndroidManifest.xml` | Resources, permissions, FGS config |
-| `app/proguard-rules.pro` | Keeps for the `@JavascriptInterface` bridge |
-| `app/src/test/` | JVM unit tests (auth HMAC vectors, server env contract, stager predicate) |
-| `patches/` | The three upstream compat patches (ripgrep path, git path, shell fallback) |
-| `scripts/build-android.ts` | Bun.build staging script → JS bundle for Bun-for-Android (upstream `build.ts` minus `compile`) |
-| `scripts/build-app-archive.ts` | Standalone web-UI archive builder (same pipeline as upstream) |
-| `scripts/stage-runtime.sh` | Downloads + sha256-verifies + stages native payload and JS bundle into the app |
-| `scripts/versions.env` | Pinned payload versions + checksums |
-| `.github/workflows/ci.yml` | Source-level CI: patch application, Kotlin compile, unit tests, bundle build (never packages an APK) |
-| `docs/` | Architecture, building, limitations, review guide, validation |
+The server runs locally, but **AI models do not necessarily run locally**. Depending on the selected provider, prompts and other relevant data may be sent over the internet, and the provider's terms, limits and charges apply. Files and command execution are subject to Android's storage and security restrictions.
 
-## Key engineering decisions (short version)
+## Install
 
-1. **Exec strategy — nativeLibraryDir.** Android's W^X policy (Android 10+, `targetSdk>=29`) denies `execve()` of files in *writable* app data (`app_data_file`), but libraries extracted from the APK's `jniLibs` into `/data/app/*/lib/<abi>/` carry `apk_data_file`, which keeps `execute`/`execute_no_trans` for `untrusted_app`. So every executable ships as a `.so` in `jniLibs` and is exec'd from `nativeLibraryDir`. This requires `useLegacyPackaging = true` (extract to disk) — set in `app/build.gradle.kts`. No root, no targetSdk-28 downgrade, no Termux dependency.
-2. **Bun-for-Android is official.** `bun-linux-aarch64-android.zip` (bionic, `PT_INTERP=/system/bin/linker64`) runs unmodified from `nativeLibraryDir`. The JS payload is a plain ESM bundle built for the `bun` target — no compilation step.
-3. **The real UI, unmodified.** The CLI server serves the SolidJS app from its embedded archive exactly like the desktop sidecar; the WebView loads it over loopback with a pre-seeded session cookie (the auth scheme is ported to Kotlin and pinned by HMAC test vectors). No UI fork, no JS injection required for normal operation.
-4. **Three minimal upstream patches** instead of rewrites: honor `OPENCODE_RG_PATH` / `OPENCODE_GIT_PATH` overrides (so staged static binaries are used instead of downloaded ones), and fall back to `/system/bin/sh` (Android has no `/bin/sh`).
-5. **Graceful-degradation seams preserved.** fff (file finder) is stubbed → ripgrep fallback; the persistent-PTY helper comes from a staged static musl binary via `OPENCODE_PTY_BIN`; `bun-pty` (ephemeral PTYs) is staged best-effort; `@parcel/watcher` falls back to `fs.watch`; Iroh machine-link stubbed. Nothing else was removed.
+1. Open [the v2.4.4-android.2 pre-release](https://github.com/kimo-park/opencode-android/releases/tag/v2.4.4-android.2).
+2. Under **Assets**, download `app-arm64-v8a-debug.apk` for most modern Android phones. The `x86_64` APK is for compatible emulators and Intel-based devices.
+3. Open the downloaded APK and, if Android asks, allow your browser or file manager to install apps from that source. Complete the installation and open **OpenCode**.
+4. Allow time for the first launch to unpack the runtime. Select a model/provider as required and try a chat.
 
-Known gaps, exclusions with precise technical blockers, and unverified assumptions are documented in [docs/LIMITATIONS.md](docs/LIMITATIONS.md); the full design rationale is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+**Requirements:** Android 11 or later (API 30+), a compatible 64-bit device, and available storage for the APK and extracted runtime. An internet connection is needed for online model providers and downloads.
 
-## Quick start (for reviewers)
+> [!WARNING]
+> The earlier `v2.4.4-android.1` APK and `v2.4.4-android.2` use different debug signing keys. Android will not install the new APK as an update over the old one. **Uninstalling the old app deletes its app-private data, including sessions and settings.** Back up anything important first. Future debug builds may also require reinstalling if their signing key changes.
+
+Optional, if you use Android Debug Bridge on a computer:
 
 ```bash
-# 1. JVM unit tests (no Android SDK needed):
-./gradlew :app:testDebugUnitTest
-
-# 2. Full local build on a normal dev machine (JDK 17+, ~2 GB free disk):
-#    provisions a private Android SDK outside the repo, stages the payload, assembles an APK:
-scripts/android-local-toolchain.sh ~/android-sdk
-export ANDROID_HOME=~/android-sdk
-scripts/stage-runtime.sh --opencode-src /path/to/opencode   # needs bun 1.4.x
-scripts/android-build.sh debug
-
-# Low-RAM machines: skip step 2's web-UI build (see docs/BUILDING.md §Low-RAM);
-# the CI payload-build job produces the same artifacts. Details in docs/BUILDING.md.
+adb install app-arm64-v8a-debug.apk
 ```
 
-The Gradle wrapper is vendored (`gradle/wrapper/gradle-wrapper.jar`, Gradle 8.11.1), so
-no bootstrap step is needed. CI never packages APKs — see docs/LIMITATIONS.md.
+See the release notes for APK details and signing information. Release APKs are published on GitHub; the repository's CI checks source and builds payload artifacts, but does not package APKs.
 
-## License
+## What has been tested?
 
-Upstream OpenCode is MIT-licensed; this port inherits that. Vendored runtime binaries keep their upstream licenses (Bun: MIT; ripgrep: MIT/Unlicense; opencode-pty: see package).
+| Check | Status |
+| --- | --- |
+| Basic launch, interface rendering and one chat reply | Reported working on one Android phone with `v2.4.4-android.2` |
+| Local build and JVM unit tests | Debug APKs built; 25 tests passed for `v2.4.4-android.2` |
+| Server and web assets | Tested with the bundled server on a computer; page and JavaScript assets returned successfully |
+| File editing, command execution, skills, LSP/MCP, and long-running tasks on Android | Not comprehensively verified |
+| Different Android versions, manufacturers and x86_64 devices | Not comprehensively verified |
+
+A working chat is encouraging, but it is not proof that every coding workflow works. See [validation history](docs/VALIDATION.md) and [known limitations](docs/LIMITATIONS.md).
+
+## Limitations and troubleshooting
+
+- **Git and Bash are not bundled** in the pre-release APKs. Git-dependent workflows may be unavailable; shell commands use Android's `sh` and may not support Bash-specific syntax.
+- **Language servers, MCP servers, terminal/PTY features, and plugins** may need executables or libraries that cannot run under Android's app restrictions. Compatibility varies and needs device testing.
+- **Background work can use battery and memory.** The server uses a foreground service and a wake lock while running. Android or the device manufacturer can still stop it. Use **Server settings → Stop server** when you no longer need it; active tasks may be interrupted.
+- **Blank page or startup error?** Open **Server settings**, check the status, and use **Refresh logs**. When filing an issue, include your device model, Android version, app version, steps to reproduce, and relevant logs. **Remove passwords, API keys, and other private information first.**
+- The APK does not include the optional `close_range` compatibility shim. Its settings toggle cannot enable a shim that wasn't packaged.
+
+For the full list, see [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
+
+## How it works
+
+```text
+Android app (Kotlin)
+  ├─ WebView → 127.0.0.1 → OpenCode web UI
+  └─ Foreground service → Bun for Android → OpenCode server
+                                   └─ bundled runtime and selected tools
+```
+
+The server binds to loopback and uses a per-install password and session cookie. The app stages the bundled JavaScript and UI archive into private storage; executables are packaged as native libraries so Android can extract them into the app's native library directory. The optional `close_range` shim is disabled in the published debug APKs.
+
+This port targets upstream OpenCode **v2.4.4** and Bun **1.4.4**. It uses three upstream compatibility patches and a small Android shell. See [architecture](docs/ARCHITECTURE.md), [build instructions](docs/BUILDING.md), and the [review guide](docs/REVIEW_GUIDE.md) for the technical details.
+
+## Build and contribute
+
+The source build needs JDK 17+, the Android SDK, Bun and a staged runtime payload; building the web UI archive is memory-intensive. Start with [docs/BUILDING.md](docs/BUILDING.md). The Gradle wrapper is included. With the Android SDK configured, the JVM tests can be run with:
+
+```bash
+./gradlew --no-daemon -Poc.build.shim=false :app:testDebugUnitTest
+```
+
+Issues and contributions are welcome. Please include reproduction steps and avoid posting credentials or personal data. Do not commit staged runtime binaries or signing keys.
+
+## License and upstream
+
+[OpenCode](https://github.com/anomalyco/opencode) is an upstream project with its own license, and bundled third-party components retain their respective licenses. **This repository currently has no separate license file for the Android port**; check with the repository owner about permissions for the port's code before redistributing or contributing under assumed terms.

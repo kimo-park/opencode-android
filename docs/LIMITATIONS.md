@@ -124,7 +124,7 @@ app restarts it on next launch. **UNVERIFIED** per-OEM.
 
 ## 14. Deliberate non-goals (upstream-parity notes)
 
-- **No APK/AAB in this repo** (delivery constraint, not technical).
+- **No APK/AAB committed to the repository**: debug APKs are distributed through GitHub Releases; CI does not package APKs.
 - **No payload auto-update**: reinstalling a new APK updates the staged payload
   (RuntimeStager re-extracts on VERSION change). In-app update would violate the
   no-download-exec model (downloaded code isn't exec-legal).
@@ -135,14 +135,12 @@ app restarts it on next launch. **UNVERIFIED** per-OEM.
 
 ## Unverified-assumptions register (device-level)
 
-1. Bun-for-Android starts under `ProcessBuilder` from nativeLibraryDir (expected: yes —
-   exec-legal + bionic interp; the close_range trap is the known startup hazard, hence
-   the shim).
-2. Server-spawned children (rg, pty, sh) inherit the exec-legal environment (expected:
-   yes — all targets are in nativeLibraryDir or /system/bin).
-3. The real UI archive renders correctly in a modern WebView (expected: yes — it is the
-   same archive the desktop sidecar serves to its Chromium; WebView ≥ 10 on Android 11+
-   matches the esnext target).
+1. Bun-for-Android started on one phone with `v2.4.4-android.2`; compatibility across
+   Android versions and devices remains unverified. The published APK has no shim.
+2. Server-spawned children (rg, pty, sh) inherit an environment in which they can run;
+   this still needs comprehensive on-device testing.
+3. The UI rendered and completed a basic chat on one phone; WebView compatibility on
+   other devices and the wider interface remain unverified.
 4. Asset-extraction performance: ~25 MB bundle + optional bun-pty extracted on first
    launch (one-time, version-gated).
 5. `bun --smol` memory behavior on low-RAM phones (flag kept from the build script;

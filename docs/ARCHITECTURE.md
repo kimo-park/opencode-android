@@ -53,12 +53,11 @@ Vendored runtime binaries (jniLibs, exec-legal on Android)
      serve --hostname 127.0.0.1 --port <p>` with `HOME`/`XDG_*` under `filesDir`,
      `OPENCODE_PASSWORD`, `OPENCODE_PTY_BIN`/`OPENCODE_RG_PATH` → nativeLibraryDir,
      `PATH` = nativeLibraryDir first, `LD_PRELOAD` = shim (when enabled).
-   - `ProcessBuilder.start()` → exec from nativeLibraryDir (W^X-legal, see below).
-   - Health-poll loop: any HTTP response = up; 90 s timeout; fast-exit → port+1 retry;
-     crashes → exponential backoff (1 s → 30 s), surfaced in the notification + overlay.
+   - `ProcessBuilder.start()` → exec from nativeLibraryDir, with the working directory set to the server bundle directory so the UI archive's relative path resolves.
+   - Health-poll loop: authenticated HTTP 200 with an HTML content type = up; 90 s timeout; fast-exit → port+1 retry; crashes → retry/backoff, surfaced in the notification + overlay.
 3. Once healthy, `MainActivity` seeds the `opencode_session_<port>` cookie (Kotlin HMAC,
    30-day expiry, same scheme as `server/src/auth.ts`) and loads
-   `http://127.0.0.1:<port>/?auth_token=<base64 basic>` (query token as fallback).
+   `http://127.0.0.1:<port>/` without putting credentials in the URL.
 4. The server serves the SolidJS SPA from its embedded archive — the **real desktop-class
    UI**, talking to the API on the same origin exactly like the web/desktop builds.
 5. Server logs flow: process stdout → logcat + `filesDir/logs/server.log` + 500-line ring
@@ -123,11 +122,13 @@ desktop platforms (env unset ⇒ identical code path).
 Unchanged upstream scheme: `OPENCODE_PASSWORD` env → Basic auth / `?auth_token=` /
 signed session cookie (`opencode_session_<port>`, 30-day TTL, key =
 HMAC-SHA256(password, "opencode-session-v1")). The Android app generates a 48-hex-char
-password per install (`ServerConfig`), pre-seeds the cookie from Kotlin (port pinned by
-HMAC test vectors in `SessionCookieTest`), and passes `?auth_token=` as fallback.
+password per install (`ServerConfig`) and pre-seeds the cookie from Kotlin (port pinned by
+HMAC test vectors in `SessionCookieTest`). The WebView URL does not contain credentials.
 Password rotation revokes all sessions (upstream property). Server binds loopback only.
 
 ## Feature status matrix
+
+The matrix describes upstream features reused or intended by the port, not a guarantee that each feature works on Android. Only a basic launch and chat have been reported working on one phone; see [validation](VALIDATION.md) and [limitations](LIMITATIONS.md).
 
 | Capability | Status | Notes |
 |---|---|---|

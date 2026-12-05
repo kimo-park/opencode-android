@@ -1,7 +1,6 @@
-# Review guide — for the reviewing AI agent
+# Review guide
 
-This repository is a **source-deliverable**: no APK is packaged (by design). Review it
-in the order below. Every claim here is reproducible with the commands shown.
+This guide covers source review and local validation. Debug APKs are available on the [Releases page](https://github.com/kimo-park/opencode-android/releases); CI builds payload artifacts but does not package APKs. A basic launch and chat have been reported on one Android phone. See [VALIDATION.md](VALIDATION.md) for the current status and remaining device tests.
 
 ## 0. Orientation (5 minutes)
 
@@ -24,10 +23,10 @@ All three must apply cleanly. Then review each diff (`git diff` in /tmp/oc):
 Check: all three are additive; with the env vars unset the desktop code path is
 byte-identical in behavior.
 
-## 2. Run the unit tests (needs JDK 17; Gradle 8.11.1 wrapper is vendored)
+## 2. Run the unit tests (JDK 17+, Android SDK; Gradle 8.11.1 wrapper included)
 
 ```bash
-./gradlew :app:testDebugUnitTest     # CI runs exactly this on every push (plus compileReleaseKotlin)
+./gradlew -Poc.build.shim=false :app:testDebugUnitTest
 ```
 
 What they pin:
@@ -54,7 +53,7 @@ Key files and what to check in each:
 | `server/ServerEnv.kt` | pure function; env matches what upstream reads (`Global.home`=HOME, `which()` PATH search, auth env names — cross-check against `packages/core/src/global.ts`, `packages/core/src/util/which.ts`, `packages/server/src/auth.ts` in the v2.4.4 clone) |
 | `server/ServerController.kt` | spawn → health-poll → restart/backoff/port-fallback; log capture; no view dependencies (testable) |
 | `server/OcServerService.kt` | FGS type `specialUse` + manifest subtype property; wake lock acquired only while RUNNING; STOP action terminates the child |
-| `MainActivity.kt` | WebView settings (JS+DOM storage, no file access); cookie pre-seed before load; `?auth_token=` fallback; external URLs → browser; back-button; file chooser → SAF with persistable permissions; download → SAF re-fetch with Basic auth |
+| `MainActivity.kt` | WebView settings (JS+DOM storage, no file access); cookie pre-seed before loading a credential-free loopback URL; external URLs → browser; back-button; file chooser → SAF with persistable permissions; download → SAF re-fetch with Basic auth |
 | `platform/OcPlatformBridge.kt` | every `@JavascriptInterface` method is thread-safe (no view access on the bridge thread); delivery via `post{}`; matches `proguard-rules.pro` keeps |
 | `server/RuntimeStager.kt` | marker-last extraction (crash-safe); version gate |
 | `server/SessionCookie.kt` | compare line-by-line with `packages/server/src/auth.ts` (sign/issueSession/sessionCookieName) |
@@ -77,13 +76,13 @@ Key files and what to check in each:
 
 ## 5. Smoke-test the JS payload without a phone (15 minutes, needs bun 1.4.x + 3 GB disk)
 
-The bundle is Bun-target ESM and runs on any Bun runtime:
+The bundle targets Bun. Use a compatible desktop Bun version and run it from the bundle directory so the UI archive's relative path resolves:
 
 ```bash
 # after scripts/stage-runtime.sh (or CI artifacts opencode-server-bundle + web-ui-archive):
-cd /path/to/opencode/packages/cli
+cd /path/to/opencode/packages/cli/dist-android
 HOME=/tmp/oc-home TMPDIR=/tmp OPENCODE_PASSWORD=test-pw \
-  bun --smol dist-android/index.js serve --hostname 127.0.0.1 --port 4999 &
+  bun --smol ./index.js serve --hostname 127.0.0.1 --port 4999 &
 curl -u opencode:test-pw http://127.0.0.1:4999/openapi.json | head   # 162 paths on v2.4.4
 curl http://127.0.0.1:4999/ -o /dev/null -w '%{http_code}\n'          # 200 once the real UI archive is embedded
 ```
@@ -97,13 +96,10 @@ a 200 + full UI.
 
 ## 6. What is NOT verifiable at source level (be skeptical, in this order)
 
-1. **On-device boot**: bun-for-Android actually starting from nativeLibraryDir under
-   `untrusted_app` SELinux (analysis says yes; the shim covers the known close_range
-   trap; nothing has run on a device).
+1. **On-device boot**: reported working on one phone; compatibility with other Android versions and devices remains to be checked. The published debug APK does not include the optional shim.
 2. **LSP/MCP runtime downloads** — downloaded binaries in writable data are not
    exec-legal (W^X); per-server behavior unknown (LIMITATIONS #9 — highest-risk gap).
-3. **UI rendering in WebView** — expected fine (same archive desktop serves; esnext
-   target vs WebView ≥ 10 on Android 11+).
+3. **UI rendering in WebView** — a basic chat worked on one phone; other devices and UI flows remain to be tested.
 4. **bun-pty staging** (LIMITATIONS #6) and **git-less degraded mode** (#1).
 5. **OEM background-kill behavior** (#13).
 
@@ -111,9 +107,7 @@ a 200 + full UI.
 
 ## 7. Suggested follow-up work (if the review passes)
 
-- Device bring-up on one arm64 phone: `stage-runtime.sh` → `assembleDebug` → boot
-  sequence checklist (notification appears, UI loads, one bash tool call, one rg
-  search, session survives restart).
+- Extend testing beyond the initial phone chat: check the notification, a shell tool call, an rg search, and whether a session survives a restart; repeat on additional devices.
 - Resolve LIMITATIONS #9 by staging 1–2 common LSP servers as jniLibs binaries if
   upstream exposes per-server path envs.
 - Optional: CI job compiling the NDK shim (`externalNativeBuildDebug` with NDK present)
