@@ -7,6 +7,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.TimeUnit
 
+internal fun configurePtySocketDirectory(environment: MutableMap<String, String>, tmpDir: File) {
+    environment["OPENCODE_PTY_SOCKET_DIR"] = tmpDir.absolutePath
+}
+
 // Bundled UI files are resolved relative to the server process working directory.
 internal fun serverWorkingDirectory(entry: File): File = requireNotNull(entry.parentFile)
 
@@ -294,6 +298,7 @@ class ServerController(
         val pb = ProcessBuilder(launch.command)
         pb.environment().clear()
         pb.environment().putAll(launch.environment)
+        configurePtySocketDirectory(pb.environment(), tmpDir)
         // The bundled UI archive is read using a path relative to the process
         // working directory. It is packaged alongside the server entry point.
         pb.directory(serverWorkingDirectory(entry))

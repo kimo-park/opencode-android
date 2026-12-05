@@ -7,6 +7,14 @@ import java.io.File
 
 class ServerControllerTest {
     @Test
+    fun persistentPtyUsesPrivateTemporaryDirectoryForSockets() {
+        val environment = mutableMapOf<String, String>()
+        val temporaryDirectory = File("/data/user/10/ai.opencode.android/files/tmp")
+        configurePtySocketDirectory(environment, temporaryDirectory)
+        assertEquals(temporaryDirectory.absolutePath, environment["OPENCODE_PTY_SOCKET_DIR"])
+    }
+
+    @Test
     fun workingDirectoryContainsServerEntryAndUiArchive() {
         val entry = File("/data/user/0/app/files/runtime/server/index.js")
         assertEquals(File("/data/user/0/app/files/runtime/server"), serverWorkingDirectory(entry))
