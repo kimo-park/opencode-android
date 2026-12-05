@@ -2,10 +2,51 @@ package ai.opencode.android.server
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.nio.file.Files
 
 class ServerControllerTest {
+    @Test
+    fun bundledGitGetsAnIdempotentNamedLinkAndExecPath() {
+        val root = Files.createTempDirectory("bundled-git").toFile()
+        try {
+            val binary = root.resolve("native/libocgit.so").apply { parentFile!!.mkdirs(); writeText("binary") }
+            val bin = prepareBundledGitCommand(root, binary)
+            assertEquals(bin, prepareBundledGitCommand(root, binary))
+            assertTrue(Files.isSymbolicLink(bin.resolve("git").toPath()))
+            assertEquals(binary.absoluteFile.toPath(), Files.readSymbolicLink(bin.resolve("git").toPath()))
+            val environment = mutableMapOf("PATH" to "/system/bin")
+            configureBundledGitCommand(environment, bin)
+            assertEquals("${bin.absolutePath}:/system/bin", environment["PATH"])
+            assertEquals(bin.absolutePath, environment["GIT_EXEC_PATH"])
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun bundledGitNeverReplacesUnexpectedFilesAndHandlesChangedNativePath() {
+        val root = Files.createTempDirectory("bundled-git").toFile()
+        try {
+            val old = root.resolve("old/libocgit.so").apply { parentFile!!.mkdirs(); writeText("old") }
+            val new = root.resolve("new/libocgit.so").apply { parentFile!!.mkdirs(); writeText("new") }
+            val oldBin = prepareBundledGitCommand(root, old)
+            val link = oldBin.resolve("git").toPath()
+            Files.delete(link)
+            link.toFile().writeText("keep user data")
+            assertThrows(IllegalStateException::class.java) { prepareBundledGitCommand(root, old) }
+            assertEquals("keep user data", link.toFile().readText())
+            val newBin = prepareBundledGitCommand(root, new)
+            assertTrue(oldBin != newBin)
+            assertEquals(new.absoluteFile.toPath(), Files.readSymbolicLink(newBin.resolve("git").toPath()))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test
     fun persistentPtyUsesPrivateTemporaryDirectoryForSockets() {
         val environment = mutableMapOf<String, String>()

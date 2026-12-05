@@ -5,10 +5,44 @@ import ai.opencode.android.util.Logs
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 internal fun configurePtySocketDirectory(environment: MutableMap<String, String>, tmpDir: File) {
     environment["OPENCODE_PTY_SOCKET_DIR"] = tmpDir.absolutePath
+}
+
+/** Expose the extracted executable by its normal name without replacing user files. */
+internal fun prepareBundledGitCommand(privateDir: File, gitBinary: File): File {
+    require(gitBinary.isFile) { "Bundled Git executable is missing" }
+    val target = gitBinary.absoluteFile.toPath().normalize()
+    // Package-manager updates can change nativeLibraryDir. Give each target its own
+    // directory so a stale symlink never needs to be overwritten or followed.
+    val digest = MessageDigest.getInstance("SHA-256").digest(target.toString().toByteArray(Charsets.UTF_8))
+        .take(12).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    val binDir = File(privateDir, "git-command/$digest")
+    Files.createDirectories(binDir.toPath())
+    val link = File(binDir, "git").toPath()
+    if (!Files.exists(link, LinkOption.NOFOLLOW_LINKS)) {
+        try {
+            Files.createSymbolicLink(link, target)
+        } catch (e: java.nio.file.FileAlreadyExistsException) {
+            // Another start created it; verify its target below.
+        }
+    }
+    check(Files.isSymbolicLink(link) && Files.readSymbolicLink(link) == target) {
+        "Refusing to replace an unexpected file at $link"
+    }
+    return binDir
+}
+
+internal fun configureBundledGitCommand(environment: MutableMap<String, String>, binDir: File) {
+    val dir = binDir.absolutePath
+    val previousPath = environment["PATH"].orEmpty()
+    environment["PATH"] = if (previousPath.isEmpty()) dir else "$dir${File.pathSeparator}$previousPath"
+    environment["GIT_EXEC_PATH"] = dir
 }
 
 // Keep the default project separate from the app's staged runtime and its assets.
@@ -278,6 +312,7 @@ class ServerController(
         }
         val homeDir = File(context.filesDir, "home").apply { mkdirs() }
         val tmpDir = File(context.filesDir, "tmp").apply { mkdirs() }
+        val gitPath = stagedExec(nativeLibDir, "libocgit.so")
 
         val launch = ServerEnv.build(
             ServerEnv.Input(
@@ -291,7 +326,7 @@ class ServerController(
                 port = currentPort,
                 ptyBinPath = stagedExec(nativeLibDir, "libocpty.so").takeIf { it != null },
                 rgPath = stagedExec(nativeLibDir, "libocrg.so").takeIf { it != null },
-                gitPath = stagedExec(nativeLibDir, "libocgit.so").takeIf { it != null },
+                gitPath = gitPath,
                 shimPath = stagedExec(nativeLibDir, "libocshim.so").takeIf { config.shimEnabled && it != null },
             ),
         )
@@ -300,6 +335,11 @@ class ServerController(
         pb.environment().clear()
         pb.environment().putAll(launch.environment)
         configurePtySocketDirectory(pb.environment(), tmpDir)
+        if (gitPath != null) {
+            runCatching { prepareBundledGitCommand(context.filesDir, File(gitPath)) }
+                .onSuccess { configureBundledGitCommand(pb.environment(), it) }
+                .onFailure { appendLog("Could not expose bundled Git on PATH: ${it.message}") }
+        }
         // The UI archive is resolved relative to its module, not the project cwd.
         val workspace = serverWorkingDirectory(homeDir)
         if (!workspace.isDirectory && !workspace.mkdirs()) {
