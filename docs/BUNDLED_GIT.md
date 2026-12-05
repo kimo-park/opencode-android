@@ -1,6 +1,6 @@
 # Local Git in the Android 2.4.4-android.3 test build
 
-The Android .3 prerelease packages an experimental, statically linked Git 2.56.1
+The Android .3 and .4 prereleases package an experimental, statically linked Git 2.56.1
 binary for each APK ABI. It is intended for local repository initialization,
 status, diffs and worktrees. The build excludes curl, OpenSSL, Perl, Python,
 Tcl/Tk, gettext and expat. **HTTPS clone/fetch/push are unavailable**, and other
