@@ -11,8 +11,8 @@ android {
         applicationId = "ai.opencode.android"
         minSdk = 30 // Android 11+: MANAGE_EXTERNAL_STORAGE flow, modern FGS types, current WebView baseline.
         targetSdk = 35
-        versionCode = 4
-        versionName = "2.4.4-android.4"
+        versionCode = 5
+        versionName = "2.4.4-android.5"
 
         // NOTE: no ndk.abiFilters here — AGP rejects ndk abiFilters when splits.abi is
         // configured (they must agree, and the splits list drives native packaging).

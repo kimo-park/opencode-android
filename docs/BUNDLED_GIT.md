@@ -1,8 +1,11 @@
 # Local Git in the Android 2.4.4-android.3 test build
 
-The Android .3 and .4 prereleases package an experimental, statically linked Git 2.56.1
+The Android .3, .4 and .5 prereleases package an experimental, statically linked Git 2.56.1
 binary for each APK ABI. It is intended for local repository initialization,
-status, diffs and worktrees. The build excludes curl, OpenSSL, Perl, Python,
+status, diffs and worktrees. From .5, the server exposes the bundled executable
+under the name `git` through a private symlink on PATH and sets `GIT_EXEC_PATH`;
+this is intended to support shell commands and Git's worktree subprocesses, but
+still requires Android testing. The build excludes curl, OpenSSL, Perl, Python,
 Tcl/Tk, gettext and expat. **HTTPS clone/fetch/push are unavailable**, and other
 external Git helpers, hooks, SSH, credentials and Git's shell-script commands
 are not bundled or verified. Android execution and app integration require
