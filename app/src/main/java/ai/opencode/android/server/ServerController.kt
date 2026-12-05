@@ -7,6 +7,17 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.TimeUnit
 
+// Bundled UI files are resolved relative to the server process working directory.
+internal fun serverWorkingDirectory(entry: File): File = requireNotNull(entry.parentFile)
+
+// A listening socket or an HTTP error page is not a usable UI.
+internal fun uiResponseError(statusCode: Int, contentType: String?): String? = when {
+    statusCode != 200 -> "UI returned HTTP $statusCode"
+    !contentType.orEmpty().startsWith("text/html", ignoreCase = true) ->
+        "UI returned unexpected content type: ${contentType ?: "none"}"
+    else -> null
+}
+
 enum class ServerState { STOPPED, STARTING, RUNNING, RESTARTING, FAILED }
 
 data class ServerStatus(
@@ -283,7 +294,9 @@ class ServerController(
         val pb = ProcessBuilder(launch.command)
         pb.environment().clear()
         pb.environment().putAll(launch.environment)
-        pb.directory(File(launch.workingDir))
+        // The bundled UI archive is read using a path relative to the process
+        // working directory. It is packaged alongside the server entry point.
+        pb.directory(serverWorkingDirectory(entry))
         pb.redirectErrorStream(true)
         appendLog("spawn: ${launch.command.joinToString(" ")}")
         val proc = pb.start()
@@ -303,6 +316,7 @@ class ServerController(
                 break
             }
             if (httpUp(currentPort)) {
+                lastError = null
                 // Deliberately NOT written back to config: currentPort may be a
                 // fallback port, and the user's configured port must survive it.
                 setState(ServerState.RUNNING)
@@ -312,7 +326,8 @@ class ServerController(
             sleepQuiet(750)
         }
         if (proc.isAlive && !httpUp(currentPort)) {
-            lastError = "server did not become healthy within 90s on port $currentPort"
+            val detail = lastError?.let { ": $it" } ?: ""
+            lastError = "server UI did not become healthy within 90s on port $currentPort$detail"
             appendLog(lastError!!)
         }
         destroyProcess()
@@ -334,13 +349,17 @@ class ServerController(
 
     private fun httpUp(port: Int): Boolean = runCatching {
         val conn = URL("http://127.0.0.1:$port/").openConnection() as HttpURLConnection
-        conn.connectTimeout = 1_500
-        conn.readTimeout = 1_500
-        conn.requestMethod = "GET"
-        // Any HTTP response (including 404 when the UI archive is empty) means the server
-        // is up and listening.
-        conn.responseCode
-        true
+        try {
+            conn.connectTimeout = 1_500
+            conn.readTimeout = 1_500
+            conn.requestMethod = "GET"
+            conn.setRequestProperty("Cookie", SessionCookie.cookieValue(config.password, port).substringBefore(';'))
+            val error = uiResponseError(conn.responseCode, conn.contentType)
+            if (error != null) lastError = error
+            error == null
+        } finally {
+            conn.disconnect()
+        }
     }.getOrDefault(false)
 
     private fun pumpOutput(proc: Process) = runCatching {
