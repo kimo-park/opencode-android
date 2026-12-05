@@ -11,8 +11,8 @@ android {
         applicationId = "ai.opencode.android"
         minSdk = 30 // Android 11+: MANAGE_EXTERNAL_STORAGE flow, modern FGS types, current WebView baseline.
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.4.4-android.2"
+        versionCode = 3
+        versionName = "2.4.4-android.3"
 
         // NOTE: no ndk.abiFilters here — AGP rejects ndk abiFilters when splits.abi is
         // configured (they must agree, and the splits list drives native packaging).
@@ -42,6 +42,19 @@ android {
         }
     }
 
+    // Optional private debug key for repeatable sideload updates. The keystore and
+    // passwords remain outside the repository; ordinary local builds use AGP's
+    // default debug key when OC_ANDROID_KEYSTORE is unset.
+    val privateDebugKeystore = providers.environmentVariable("OC_ANDROID_KEYSTORE").orNull
+    if (privateDebugKeystore != null) {
+        signingConfigs.create("privateDebug") {
+            storeFile = file(privateDebugKeystore)
+            storePassword = providers.environmentVariable("OC_ANDROID_KEYSTORE_PASSWORD").get()
+            keyAlias = providers.environmentVariable("OC_ANDROID_KEY_ALIAS").get()
+            keyPassword = providers.environmentVariable("OC_ANDROID_KEY_PASSWORD").get()
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -55,6 +68,7 @@ android {
         }
         debug {
             isMinifyEnabled = false
+            if (privateDebugKeystore != null) signingConfig = signingConfigs.getByName("privateDebug")
         }
     }
 
