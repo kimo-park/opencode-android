@@ -4,20 +4,17 @@ Every deviation from upstream behavior, with its precise technical blocker and t
 best working alternative implemented. Nothing here is silently dropped; anything that
 *could* work but is unverified is marked **UNVERIFIED**.
 
-## 1. git is not bundled
+## 1. Git support is experimental
 
-**Blocker:** opencode's VCS layer shells out to `git`. There is no canonical static
-`arm64-android` git build upstream; building one requires a full NDK cross-compilation
-of git + its dependencies (expolock, PCRE…) — out of scope for a source port, and
-`/system/bin/git` does not exist on stock Android.
-**Implemented alternative:** `OPENCODE_GIT_PATH` override (patch 0002) + staging hook
-(`OPENCODE_GIT_BIN`/`OPENCODE_GIT_URL` in `scripts/versions.env` → `libocgit.so`). A
-user-supplied static git binary (e.g. from a Termux package) works immediately.
-**Degraded behavior without git:** upstream treats a missing git executable as "no VCS"
-— directory listing, editing, search, and non-git workflows are unaffected; repo
-awareness (branch info, diffs, git-based checkpoints) is unavailable. **UNVERIFIED**
-which upstream features degrade vs. hard-fail; the code path returns "no executable"
-which upstream handles, but no on-device run has exercised it.
+The .3 prerelease includes a static Git binary intended for local repository
+operations. It has been tested on Linux (ARM64 under emulation), **not on Android**.
+HTTPS remotes and Git's external helpers are not included. See
+[BUNDLED_GIT.md](BUNDLED_GIT.md) for limitations, source and build commands.
+
+The normal runtime staging script does not automatically build this binary.
+Without `libocgit.so`, `/system/bin/git` is absent on stock Android and VCS
+initialization and repository features may fail. The app's `OPENCODE_GIT_PATH`
+override and optional staging hook allow an appropriate binary to be provided.
 
 ## 2. bash is not bundled
 
