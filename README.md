@@ -4,7 +4,7 @@
 
 OpenCode for Android brings the [OpenCode](https://github.com/anomalyco/opencode) coding agent to Android. Chat with an AI, work on files, use a terminal and manage local Git projects—all without a computer, root or Termux.
 
-[Download for Android](https://github.com/kimo-park/opencode-android/releases/tag/v2.4.4-android.5) · [Report an issue](https://github.com/kimo-park/opencode-android/issues) · [Build from source](docs/BUILDING.md)
+[Download for Android](https://github.com/kimo-park/opencode-android/releases/tag/v2.4.4-android.6) · [Report an issue](https://github.com/kimo-park/opencode-android/issues) · [Build from source](docs/BUILDING.md)
 
 > **Early access:** This is an experimental, debug-signed build for testing. It works on the phone used for development, but more devices and workflows still need testing.
 
