@@ -11,6 +11,12 @@ import androidx.core.app.NotificationCompat
 import ai.opencode.android.MainActivity
 import ai.opencode.android.OcApp
 import ai.opencode.android.R
+import ai.opencode.android.tools.AndroidTools
+import ai.opencode.android.tools.AndroidToolsEndpoint
+import ai.opencode.android.tools.AndroidToolsServer
+import ai.opencode.android.util.Logs
+import java.security.SecureRandom
+import java.util.Base64
 
 /**
  * Foreground service that owns the local OpenCode server for the lifetime of the app.
@@ -25,11 +31,14 @@ class OcServerService : Service() {
     private lateinit var controller: ServerController
     private lateinit var config: ServerConfig
     private var wakeLock: PowerManager.WakeLock? = null
+    private var toolsServer: AndroidToolsServer? = null
+    private var toolsOperations: AndroidTools? = null
+    @Volatile private var toolsEndpoint: AndroidToolsEndpoint? = null
 
     override fun onCreate() {
         super.onCreate()
         config = ServerConfig.get(this)
-        controller = ServerController(this, config) { onStatus(it) }
+        controller = ServerController(this, config, androidToolsEndpoint = { toolsEndpoint }) { onStatus(it) }
         instance = this
     }
 
@@ -46,19 +55,53 @@ class OcServerService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 controller.stop()
+                stopAndroidTools()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_RESTART -> {
+                ensureAndroidTools()
                 showNotification(buildNotification(getString(R.string.notif_restarting), ServerState.RESTARTING))
                 controller.restart()
             }
             else -> {
+                ensureAndroidTools()
                 controller.start()
             }
         }
         return START_STICKY
+    }
+
+    private fun ensureAndroidTools() {
+        if (toolsServer != null) return
+        runCatching {
+            val bytes = ByteArray(24).also { SecureRandom().nextBytes(it) }
+            val token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+            val tools = AndroidTools(this)
+            val server = AndroidToolsServer(token, tools::call)
+            try {
+                server.start()
+                toolsEndpoint = AndroidToolsEndpoint(server.port, token)
+                toolsServer = server
+                toolsOperations = tools
+            } catch (t: Throwable) {
+                tools.close()
+                server.close()
+                throw t
+            }
+        }.onFailure {
+            // Never include token, request or clipboard details in a log.
+            Logs.e("Android tools could not start; OpenCode will continue without them")
+        }
+    }
+
+    private fun stopAndroidTools() {
+        toolsEndpoint = null
+        toolsOperations?.close()
+        toolsOperations = null
+        toolsServer?.close()
+        toolsServer = null
     }
 
     private fun onStatus(status: ServerStatus) {
@@ -126,6 +169,7 @@ class OcServerService : Service() {
 
     override fun onDestroy() {
         controller.stop()
+        stopAndroidTools()
         releaseWakeLock()
         instance = null
         super.onDestroy()

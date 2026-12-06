@@ -2,6 +2,7 @@ package ai.opencode.android.server
 
 import android.content.Context
 import ai.opencode.android.util.Logs
+import ai.opencode.android.tools.AndroidToolsEndpoint
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -81,6 +82,7 @@ data class ServerStatus(
 class ServerController(
     private val context: Context,
     private val config: ServerConfig,
+    private val androidToolsEndpoint: () -> AndroidToolsEndpoint? = { null },
     private val onStatus: (ServerStatus) -> Unit = {},
 ) {
 
@@ -120,6 +122,7 @@ class ServerController(
 
     /** Single lock guarding start()/stop()/restart() and monitor-thread creation. */
     private val lifecycleLock = Any()
+    private var lifecycleGeneration = 0L
     private val logRing = ArrayDeque<String>()
     private val logFile: File = File(context.filesDir, "logs/server.log").apply { parentFile?.mkdirs() }
 
@@ -165,25 +168,28 @@ class ServerController(
     }
 
     fun stop() {
-        synchronized(lifecycleLock) {
+        val previous = synchronized(lifecycleLock) {
             desiredRunning = false
+            lifecycleGeneration++
+            process
         }
         setState(ServerState.STOPPED)
-        // Teardown waits on the child (up to ~5s) and stop() is called from the
-        // service's main thread — never block there; kill on a short-lived thread.
-        destroyProcessAsync("stop")
+        // Capture the intended child: a delayed teardown must not kill a newer server.
+        destroyProcessAsync("stop", previous)
     }
 
     fun restart() {
-        synchronized(lifecycleLock) {
+        val previous = synchronized(lifecycleLock) {
             // A user-initiated restart always starts fresh with the configured port.
             currentPort = config.port
             consecutiveFailures = 0
             lastError = null
             desiredRunning = false
+            lifecycleGeneration++
+            process
         }
         setState(ServerState.RESTARTING)
-        destroyProcessAsync("restart")
+        destroyProcessAsync("restart", previous)
         start()
     }
 
@@ -213,6 +219,9 @@ class ServerController(
         /** Transient failure: retry with backoff, until MAX_CONSECUTIVE_SPAWN_FAILURES. */
         RETRY,
 
+        /** Stop or restart invalidated this pending launch. */
+        CANCELLED,
+
         /** Permanent failure (payload missing, staging broken): retrying is pointless. */
         PERMANENT,
     }
@@ -241,6 +250,18 @@ class ServerController(
     // ---- monitor loop -----------------------------------------------------------
 
     private fun monitorLoop() {
+        try {
+            runMonitorLoop()
+        } finally {
+            synchronized(lifecycleLock) {
+                if (monitor === Thread.currentThread()) monitor = null
+                // start() can race with this thread exiting after a stop.
+                if (desiredRunning) ensureMonitorLocked()
+            }
+        }
+    }
+
+    private fun runMonitorLoop() {
         var backoffMs = 1_000L
         var lastSpawnAt = 0L
         while (desiredRunning) {
@@ -254,11 +275,14 @@ class ServerController(
                     continue
                 }
                 lastSpawnAt = System.currentTimeMillis()
+                val attemptGeneration = synchronized(lifecycleLock) { lifecycleGeneration }
                 val outcome = runCatching { spawn() }.getOrElse { err ->
                     lastError = err.message ?: err.toString()
                     appendLog("spawn failed: $lastError")
                     SpawnOutcome.RETRY
                 }
+                if (synchronized(lifecycleLock) { !desiredRunning || lifecycleGeneration != attemptGeneration }) continue
+                if (outcome == SpawnOutcome.CANCELLED) continue
                 if (outcome != SpawnOutcome.OK) {
                     if (outcome == SpawnOutcome.PERMANENT) {
                         failStartup(lastError ?: "server failed to start")
@@ -288,10 +312,9 @@ class ServerController(
     }
 
     private fun spawn(): SpawnOutcome {
-        val stager = RuntimeStager(context)
-        try {
-            if (stager.needsStaging()) stager.ensureStaged { appendLog(it) }
-            stager.fixLegacyUiArchive()
+        val generation = synchronized(lifecycleLock) { lifecycleGeneration }
+        val runtimeDir = try {
+            VersionedRuntimeStager(context).ensureStaged { appendLog(it) }
         } catch (t: Throwable) {
             lastError = "Runtime staging failed: ${t.message ?: t.toString()}"
             appendLog(lastError!!)
@@ -304,7 +327,6 @@ class ServerController(
             lastError = "Bun runtime not staged (missing libocbun.so in $nativeLibDir). Run scripts/stage-runtime.sh before building."
             return SpawnOutcome.PERMANENT
         }
-        val runtimeDir = File(context.filesDir, "runtime")
         val entry = File(runtimeDir, "server/index.js")
         if (!entry.isFile) {
             lastError = "Server bundle missing at ${entry.absolutePath}"
@@ -313,6 +335,7 @@ class ServerController(
         val homeDir = File(context.filesDir, "home").apply { mkdirs() }
         val tmpDir = File(context.filesDir, "tmp").apply { mkdirs() }
         val gitPath = stagedExec(nativeLibDir, "libocgit.so")
+        val tools = androidToolsEndpoint()
 
         val launch = ServerEnv.build(
             ServerEnv.Input(
@@ -328,6 +351,8 @@ class ServerController(
                 rgPath = stagedExec(nativeLibDir, "libocrg.so").takeIf { it != null },
                 gitPath = gitPath,
                 shimPath = stagedExec(nativeLibDir, "libocshim.so").takeIf { config.shimEnabled && it != null },
+                androidToolsUrl = tools?.url,
+                androidSkillDir = File(runtimeDir, "android-skills").absolutePath,
             ),
         )
 
@@ -349,9 +374,24 @@ class ServerController(
         pb.directory(workspace)
         pb.redirectErrorStream(true)
         appendLog("spawn: ${launch.command.joinToString(" ")}")
-        val proc = pb.start()
-        process = proc
-        startedAt = System.currentTimeMillis()
+        val proc = synchronized(lifecycleLock) {
+            if (!desiredRunning || lifecycleGeneration != generation) return SpawnOutcome.CANCELLED
+            pb.start().also {
+                process = it
+                startedAt = System.currentTimeMillis()
+                try {
+                    // A private pipe avoids exposing the tool credential in the child
+                    // environment, command line, or user-visible config documents.
+                    it.outputStream.use { pipe ->
+                        tools?.token?.let { token -> pipe.write(token.toByteArray(Charsets.UTF_8)) }
+                    }
+                } catch (t: Throwable) {
+                    it.destroy()
+                    if (process === it) process = null
+                    throw t
+                }
+            }
+        }
 
         Thread({ pumpOutput(proc) }, "oc-server-log").apply { isDaemon = true }.start()
 
@@ -361,15 +401,22 @@ class ServerController(
         val deadline = System.currentTimeMillis() + 90_000
         var fastExit = false
         while (System.currentTimeMillis() < deadline) {
+            if (synchronized(lifecycleLock) { !desiredRunning || lifecycleGeneration != generation }) {
+                destroyProcess(proc)
+                return SpawnOutcome.CANCELLED
+            }
             if (!proc.isAlive) {
                 fastExit = System.currentTimeMillis() - startedAt < 4_000
                 break
             }
             if (httpUp(currentPort)) {
-                lastError = null
-                // Deliberately NOT written back to config: currentPort may be a
-                // fallback port, and the user's configured port must survive it.
-                setState(ServerState.RUNNING)
+                synchronized(lifecycleLock) {
+                    if (!desiredRunning || lifecycleGeneration != generation) return SpawnOutcome.CANCELLED
+                    lastError = null
+                    // Deliberately NOT written back to config: currentPort may be a
+                    // fallback port, and the user's configured port must survive it.
+                    setState(ServerState.RUNNING)
+                }
                 appendLog("server up on port $currentPort")
                 return SpawnOutcome.OK
             }
@@ -428,14 +475,16 @@ class ServerController(
         appendLog("server process exited (code=$code)")
         // Only touch shared state while THIS pump's process is still the current one:
         // a stale pump must never clear (or transition state for) a newer spawn.
-        if (process === proc) {
-            process = null
-            if (desiredRunning) {
-                setState(ServerState.RESTARTING)
-                onStatus(status())
-            } else {
-                setState(ServerState.STOPPED)
-                onStatus(status())
+        synchronized(lifecycleLock) {
+            if (process === proc) {
+                process = null
+                if (desiredRunning) {
+                    setState(ServerState.RESTARTING)
+                    onStatus(status())
+                } else {
+                    setState(ServerState.STOPPED)
+                    onStatus(status())
+                }
             }
         }
     }
@@ -447,19 +496,19 @@ class ServerController(
      * API offers no process-group kill, so grandchildren (e.g. spawned LSP servers)
      * are reparented rather than signalled.
      */
-    private fun destroyProcess() {
-        val proc = process ?: return
+    private fun destroyProcess(proc: Process? = process) {
+        if (proc == null) return
         runCatching { proc.destroy() }
         runCatching {
             if (!proc.waitFor(5, TimeUnit.SECONDS)) proc.destroyForcibly()
         }
-        // Identity-guarded: never clear a process a newer spawn has installed.
-        if (process === proc) process = null
+        // Identity-guarded under the lifecycle lock: never clear a newer spawn.
+        synchronized(lifecycleLock) { if (process === proc) process = null }
     }
 
     /** Runs [destroyProcess] on a short-lived daemon thread; safe from the main thread. */
-    private fun destroyProcessAsync(reason: String) {
-        Thread({ destroyProcess() }, "oc-server-teardown-$reason").apply { isDaemon = true }.start()
+    private fun destroyProcessAsync(reason: String, proc: Process?) {
+        Thread({ destroyProcess(proc) }, "oc-server-teardown-$reason").apply { isDaemon = true }.start()
     }
 
     private fun appendLog(line: String) {

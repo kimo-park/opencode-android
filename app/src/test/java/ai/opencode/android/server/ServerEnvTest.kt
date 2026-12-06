@@ -103,6 +103,18 @@ class ServerEnvTest {
     }
 
     @Test
+    fun androidToolCredentialIsNotIncludedInVisibleConfig() {
+        val env = ServerEnv.build(input.copy(
+            androidToolsUrl = "http://127.0.0.1:1234/mcp",
+            androidSkillDir = "/a/\"skill\"/dir",
+        )).environment
+        assertEquals("http://127.0.0.1:1234/mcp", env["OPENCODE_ANDROID_TOOLS_URL"])
+        assertFalse(env.containsKey("OPENCODE_ANDROID_TOOLS_TOKEN"))
+        assertEquals("{\"skills\":[\"/a/\\\"skill\\\"/dir\"]}", env["OPENCODE_CONFIG_CONTENT"])
+        assertFalse(ServerEnv.build(input).environment.containsKey("OPENCODE_ANDROID_TOOLS_URL"))
+    }
+
+    @Test
     fun extraPathDirsAreIncluded() {
         val env = ServerEnv.build(input.copy(extraPathDirs = listOf("/data/extra/bin"))).environment
         assertTrue(env["PATH"]!!.split(":").contains("/data/extra/bin"))

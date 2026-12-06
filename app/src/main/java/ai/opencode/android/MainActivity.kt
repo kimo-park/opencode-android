@@ -25,6 +25,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import ai.opencode.android.databinding.ActivityMainBinding
 import ai.opencode.android.platform.OcPlatformBridge
+import ai.opencode.android.tools.AndroidToolForeground
 import ai.opencode.android.server.OcServerService
 import ai.opencode.android.server.ServerConfig
 import ai.opencode.android.server.ServerController
@@ -422,12 +423,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        AndroidToolForeground.paused(this)
         webView.onPause()
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
+        AndroidToolForeground.resumed(this)
         webView.onResume()
         if (serverUp && webView.url == null) loadUi()
     }

@@ -1,0 +1,102 @@
+package ai.opencode.android.tools
+
+/** Pure request dispatch. Transport authentication and Android consent are separate. */
+internal object McpProtocol {
+    private const val VERSION = "2025-11-25"
+    private val supportedVersions = setOf("2025-03-26", "2025-06-18", VERSION)
+
+    data class Result(val text: String, val error: Boolean = false)
+    data class Reply(val body: Map<String, Any?>?, val notification: Boolean = false)
+    data class Tool(
+        val name: String,
+        val description: String,
+        val properties: Map<String, Map<String, Any>>,
+        val required: List<String> = emptyList(),
+    ) {
+        fun schema(): Map<String, Any> = mapOf(
+            "name" to name,
+            "description" to description,
+            "inputSchema" to mapOf(
+                "type" to "object",
+                "properties" to properties,
+                "required" to required,
+                "additionalProperties" to false,
+            ),
+        )
+    }
+
+    private fun text(description: String): Map<String, Any> = mapOf("type" to "string", "description" to description)
+
+    val tools = listOf(
+        Tool("android_device_info", "Get basic Android device, battery and storage information.", emptyMap()),
+        Tool("android_notify", "Show a notification on the phone.", mapOf(
+            "title" to text("Notification title"), "body" to text("Notification text"),
+            "id" to mapOf("type" to "integer", "description" to "Optional notification ID"),
+        ), listOf("title", "body")),
+        Tool("android_clipboard", "Read or set clipboard text with explicit foreground approval.", mapOf(
+            "action" to mapOf("type" to "string", "enum" to listOf("get", "set")),
+            "text" to text("Text to copy when action is set"),
+        ), listOf("action")),
+        Tool("android_open", "Ask to open an allowed URL using an Android app.", mapOf(
+            "url" to text("An http, https, mailto, tel, market or geo URL"),
+        ), listOf("url")),
+        Tool("android_share", "Ask to share text using Android's share chooser.", mapOf(
+            "text" to text("Text to share"), "title" to text("Optional chooser title"),
+        ), listOf("text")),
+    )
+
+    fun handle(request: Map<String, Any?>, call: (String, Map<String, Any?>) -> Result): Reply {
+        val id = request["id"]
+        val validId = id == null || id is String || id is Int || id is Long
+        fun error(code: Int, message: String) = Reply(mapOf(
+            "jsonrpc" to "2.0", "id" to if (validId) id else null,
+            "error" to mapOf("code" to code, "message" to message),
+        ))
+        if (request["jsonrpc"] != "2.0" || request["method"] !is String || !validId) {
+            return error(-32600, "Invalid request")
+        }
+        val method = request["method"] as String
+        if (!request.containsKey("id")) return Reply(null, notification = true)
+        val rawParams = request["params"]
+        if (rawParams != null && rawParams !is Map<*, *>) return error(-32602, "Invalid params")
+        @Suppress("UNCHECKED_CAST")
+        val params = (rawParams as? Map<String, Any?>).orEmpty()
+        val result: Any = when (method) {
+            "initialize" -> {
+                val requested = params["protocolVersion"] as? String
+                mapOf(
+                    "protocolVersion" to if (requested in supportedVersions) requested!! else VERSION,
+                    "capabilities" to mapOf("tools" to emptyMap<String, Any>()),
+                    "serverInfo" to mapOf("name" to "opencode-android-tools", "version" to "1"),
+                )
+            }
+            "ping" -> emptyMap<String, Any>()
+            "tools/list" -> mapOf("tools" to tools.map { it.schema() })
+            "tools/call" -> {
+                val name = params["name"] as? String ?: return error(-32602, "Missing tool name")
+                val tool = tools.firstOrNull { it.name == name } ?: return error(-32602, "Unknown tool")
+                val rawArgs = params["arguments"]
+                if (rawArgs != null && rawArgs !is Map<*, *>) return error(-32602, "Invalid arguments")
+                @Suppress("UNCHECKED_CAST")
+                val args = (rawArgs as? Map<String, Any?>).orEmpty()
+                if (args.keys.any { it !in tool.properties } || tool.required.any { it !in args }) {
+                    return error(-32602, "Invalid arguments")
+                }
+                val valid = args.all { (key, value) ->
+                    when (tool.properties[key]?.get("type")) {
+                        "string" -> value is String && value.length <= 16384
+                        "integer" -> value is Int || value is Long
+                        else -> false
+                    }
+                }
+                if (!valid || (name == "android_clipboard" && args["action"] !in listOf("get", "set")) ||
+                    (name == "android_clipboard" && args["action"] == "set" && args["text"] !is String)
+                ) return error(-32602, "Invalid arguments")
+                val output = try { call(name, args) } catch (_: Exception) { Result("Tool failed.", true) }
+                mapOf("content" to listOf(mapOf("type" to "text", "text" to output.text)), "isError" to output.error)
+            }
+            else -> return error(-32601, "Method not found")
+        }
+        return Reply(mapOf("jsonrpc" to "2.0", "id" to id, "result" to result))
+    }
+}

@@ -42,7 +42,7 @@ The server runs on your phone, but **online models use your selected provider**.
 - The app runs a foreground service, which can use battery and memory. Stop the server in **Server settings** when you're done.
 - This is an independent community project—not an official OpenCode app.
 
-See [known limitations](docs/LIMITATIONS.md), [validation](docs/VALIDATION.md) and [Git details](docs/BUNDLED_GIT.md) for more information. When reporting an issue, please remove passwords, API keys and personal information from logs.
+See [known limitations](docs/LIMITATIONS.md), [validation](docs/VALIDATION.md), [Git details](docs/BUNDLED_GIT.md), and the [.6 Android tools guide](docs/ANDROID_TOOLS.md) for more information. When reporting an issue, please remove passwords, API keys and personal information from logs.
 
 ## License
 

@@ -1,0 +1,72 @@
+package ai.opencode.android.tools
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class McpProtocolTest {
+    private fun request(method: String, params: Any? = emptyMap<String, Any>()): Map<String, Any?> =
+        mapOf("jsonrpc" to "2.0", "id" to 1, "method" to method, "params" to params)
+
+    @Suppress("UNCHECKED_CAST")
+    private fun result(reply: McpProtocol.Reply): Map<String, Any?> = reply.body!!["result"] as Map<String, Any?>
+
+    @Suppress("UNCHECKED_CAST")
+    private fun error(reply: McpProtocol.Reply): Map<String, Any?> = reply.body!!["error"] as Map<String, Any?>
+
+    private val noCall: (String, Map<String, Any?>) -> McpProtocol.Result = { _, _ -> throw AssertionError("Unexpected call") }
+
+    @Test fun initializeNegotiatesOnlySupportedVersions() {
+        val supported = McpProtocol.handle(request("initialize", mapOf("protocolVersion" to "2025-06-18")), noCall)
+        assertEquals("2025-06-18", result(supported)["protocolVersion"])
+        val unknown = McpProtocol.handle(request("initialize", mapOf("protocolVersion" to "2099-01-01")), noCall)
+        assertEquals("2025-11-25", result(unknown)["protocolVersion"])
+    }
+
+    @Test fun catalogContainsFiveNamedToolsAndCompleteSchemas() {
+        val tools = result(McpProtocol.handle(request("tools/list"), noCall))["tools"] as List<*>
+        assertEquals(5, tools.size)
+        assertEquals(McpProtocol.tools.map { it.name }.toSet(), tools.map { (it as Map<*, *>)["name"] }.toSet())
+        tools.forEach {
+            val schema = (it as Map<*, *>)["inputSchema"] as Map<*, *>
+            assertEquals("object", schema["type"])
+            assertTrue(schema["properties"] is Map<*, *>)
+            assertTrue(schema["required"] is List<*>)
+            assertEquals(false, schema["additionalProperties"])
+        }
+    }
+
+    @Test fun toolResultAndErrorReachClient() {
+        val good = McpProtocol.handle(request("tools/call", mapOf("name" to "android_device_info"))) { _, _ ->
+            McpProtocol.Result("test")
+        }
+        assertEquals(false, result(good)["isError"])
+        val failure = McpProtocol.handle(request("tools/call", mapOf("name" to "android_device_info"))) { _, _ ->
+            throw IllegalStateException("sensitive details")
+        }
+        assertEquals(true, result(failure)["isError"])
+        assertFalse(failure.body.toString().contains("sensitive details"))
+    }
+
+    @Test fun clipboardArgumentsMustBeValid() {
+        val bad = listOf(
+            mapOf("action" to "set"), mapOf("action" to "delete"),
+            mapOf("action" to "get", "extra" to "value"), mapOf("action" to 7),
+        )
+        bad.forEach {
+            val r = McpProtocol.handle(request("tools/call", mapOf("name" to "android_clipboard", "arguments" to it)), noCall)
+            assertEquals(-32602, error(r)["code"])
+        }
+    }
+
+    @Test fun notificationsDoNotReceiveResponses() {
+        val reply = McpProtocol.handle(mapOf("jsonrpc" to "2.0", "method" to "notifications/initialized"), noCall)
+        assertTrue(reply.notification)
+        assertNull(reply.body)
+    }
+
+    @Test fun rejectsMalformedRequestAndUnknownMethods() {
+        assertEquals(-32600, error(McpProtocol.handle(mapOf("jsonrpc" to "1.0", "id" to 1, "method" to "ping"), noCall))["code"])
+        assertEquals(-32601, error(McpProtocol.handle(request("unknown"), noCall))["code"])
+        assertEquals(-32602, error(McpProtocol.handle(request("ping", "bad"), noCall))["code"])
+    }
+}

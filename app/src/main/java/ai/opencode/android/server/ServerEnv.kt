@@ -34,6 +34,8 @@ object ServerEnv {
         val shellPath: String = "/system/bin/sh",
         val shimPath: String? = null,
         val extraPathDirs: List<String> = emptyList(),
+        val androidToolsUrl: String? = null,
+        val androidSkillDir: String? = null,
     )
 
     data class Launch(
@@ -41,6 +43,19 @@ object ServerEnv {
         val environment: Map<String, String>,
         val workingDir: String,
     )
+
+    internal fun escapeJson(value: String): String = buildString {
+        for (ch in value) when (ch) {
+            '\\' -> append("\\\\")
+            '"' -> append("\\\"")
+            '\b' -> append("\\b")
+            '\u000c' -> append("\\f")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            '\t' -> append("\\t")
+            else -> if (ch.code < 32) append("\\u%04x".format(ch.code)) else append(ch)
+        }
+    }
 
     fun build(input: Input): Launch {
         val pathDirs = buildList {
@@ -72,6 +87,12 @@ object ServerEnv {
             input.rgPath?.let { put("OPENCODE_RG_PATH", it) }
             input.gitPath?.let { put("OPENCODE_GIT_PATH", it) }
             input.shimPath?.let { put("LD_PRELOAD", it) }
+            if (input.androidToolsUrl != null) {
+                put("OPENCODE_ANDROID_TOOLS_URL", input.androidToolsUrl)
+                input.androidSkillDir?.let {
+                    put("OPENCODE_CONFIG_CONTENT", "{\"skills\":[\"${escapeJson(it)}\"]}")
+                }
+            }
         }
 
         val command = listOf(

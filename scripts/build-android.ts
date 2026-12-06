@@ -191,6 +191,38 @@ const fffStubPlugin: BunPlugin = {
   },
 }
 
+// Register the built-in Android MCP server in each location without putting its
+// credential into the user-visible OPENCODE_CONFIG_CONTENT documents or process
+// environment. The token arrives once over the private parent-to-child stdin pipe.
+// A conflicting user server is preserved rather than silently replaced.
+const androidToolsPlugin: BunPlugin = {
+  name: "opencode-android-tools",
+  setup(build) {
+    build.onLoad({ filter: /config[/\\]plugin[/\\]mcp\.ts$/ }, async (args) => {
+      const source = await Bun.file(args.path).text()
+      const marker = 'export const Plugin = define({'
+      const insertion = '    for (const [name, server] of servers) {'
+      if (source.split(marker).length !== 2 || source.split(insertion).length !== 2)
+        throw new Error("Upstream MCP plugin changed; refusing to inject Android tools")
+      const prologue = `const androidTools = (() => {
+  const url = process.env.OPENCODE_ANDROID_TOOLS_URL
+  delete process.env.OPENCODE_ANDROID_TOOLS_URL
+  if (!url) return undefined
+  const token = require("node:fs").readFileSync(0, "utf8").trim()
+  if (!token) return undefined
+  const parsed = URL.canParse(url) ? new URL(url) : undefined
+  if (!parsed || parsed.protocol !== "http:" || parsed.hostname !== "127.0.0.1" || !parsed.port || parsed.pathname !== "/mcp" || parsed.search || parsed.hash || parsed.username || parsed.password) return undefined
+  return { type: "remote" as const, url, headers: { Authorization: "Bearer " + token }, oauth: false as const, protocol: "legacy" as const, codemode: false }
+})()
+
+`
+      const registration = `    if (androidTools && !servers.has("android_builtin")) servers.set("android_builtin", androidTools)
+`
+      return { loader: "ts", contents: source.replace(marker, prologue + marker).replace(insertion, registration + insertion) }
+    })
+  },
+}
+
 // ---- Bundle ----------------------------------------------------------------------
 const result = await Bun.build({
   entrypoints: ["./src/index.ts", "./src/photon-worker.ts", "./src/claude-folder-worker.ts"],
@@ -202,6 +234,7 @@ const result = await Bun.build({
     irohStubPlugin,
     ptyBindingStubPlugin,
     pluginRuntimePlugin,
+    androidToolsPlugin,
     wsReexportPlugin,
     simulationGraphPlugin,
     modelsSnapshot,
