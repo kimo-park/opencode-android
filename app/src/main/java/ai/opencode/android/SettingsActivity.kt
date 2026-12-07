@@ -14,6 +14,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import android.text.format.Formatter
+import java.io.File
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import ai.opencode.android.server.OcServerService
@@ -65,6 +67,15 @@ class SettingsActivity : AppCompatActivity() {
             setPadding(0, 8, 0, 24)
         }
         root.addView(statusText)
+        root.addView(TextView(this).apply {
+            val nativeDir = File(applicationInfo.nativeLibraryDir)
+            fun present(name: String) = if (File(nativeDir, name).isFile) "present" else "missing"
+            text = "Available storage: ${Formatter.formatFileSize(this@SettingsActivity, filesDir.usableSpace)}\n" +
+                "Bundled runtime: ${present("libocbun.so")} · Git: ${present("libocgit.so")} · search: ${present("libocrg.so")}\n" +
+                "Presence does not guarantee a tool will run. Logs below may contain private information."
+            textSize = 12f
+            setPadding(0, 0, 0, 16)
+        })
 
         // ---- Port + apply ----
         portInput = EditText(this).apply {

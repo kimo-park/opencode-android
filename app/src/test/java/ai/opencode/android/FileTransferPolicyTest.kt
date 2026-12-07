@@ -1,0 +1,36 @@
+package ai.opencode.android
+
+import org.junit.Assert.*
+import org.junit.Test
+import java.nio.file.Files
+
+class FileTransferPolicyTest {
+    @Test fun emptyOrExtensionAcceptFallsBackToAllTypes() {
+        assertArrayEquals(arrayOf("*/*"), FileTransferPolicy.mimeTypes(arrayOf("")))
+        assertArrayEquals(arrayOf("*/*"), FileTransferPolicy.mimeTypes(arrayOf("image/*", ".pdf")))
+        assertArrayEquals(arrayOf("image/*", "application/pdf"), FileTransferPolicy.mimeTypes(arrayOf(" IMAGE/*,application/pdf ", "image/*")))
+    }
+
+    @Test fun onlyAuthenticatedServerOriginMayReceiveCredentials() {
+        assertTrue(FileTransferPolicy.localDownload("http://127.0.0.1:4096/a", 4096))
+        assertFalse(FileTransferPolicy.localDownload("https://example.com/a", 4096))
+        assertFalse(FileTransferPolicy.localDownload("http://127.0.0.1:4097/a", 4096))
+        assertFalse(FileTransferPolicy.localDownload("http://evil@127.0.0.1:4096/a", 4096))
+        assertFalse(FileTransferPolicy.localDownload("blob:http://127.0.0.1:4096/uuid", 4096))
+    }
+
+    @Test fun onlyExistingFilesUnderWorkspaceAreShareable() {
+        val dir = Files.createTempDirectory("transfer-policy").toFile()
+        try {
+            val root = dir.resolve("workspace").apply { mkdirs() }
+            val allowed = root.resolve("result.txt").apply { writeText("ok") }
+            val outside = dir.resolve("secret.txt").apply { writeText("secret") }
+            assertEquals(allowed.canonicalFile, FileTransferPolicy.workspaceFile(root, "result.txt"))
+            assertNull(FileTransferPolicy.workspaceFile(root, "../secret.txt"))
+            assertNull(FileTransferPolicy.workspaceFile(root, outside.absolutePath))
+            assertNull(FileTransferPolicy.workspaceFile(root, "."))
+            Files.createSymbolicLink(root.resolve("link").toPath(), outside.toPath())
+            assertNull(FileTransferPolicy.workspaceFile(root, "link"))
+        } finally { dir.deleteRecursively() }
+    }
+}

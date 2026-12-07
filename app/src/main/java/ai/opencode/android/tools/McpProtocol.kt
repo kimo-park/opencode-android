@@ -43,6 +43,9 @@ internal object McpProtocol {
         Tool("android_share", "Ask to share text using Android's share chooser.", mapOf(
             "text" to text("Text to share"), "title" to text("Optional chooser title"),
         ), listOf("text")),
+        Tool("android_share_file", "Ask to share a file from the default workspace using Android's chooser; requires foreground approval.", mapOf(
+            "path" to text("File path inside the default workspace, absolute or relative"),
+        ), listOf("path")),
     )
 
     fun handle(request: Map<String, Any?>, call: (String, Map<String, Any?>) -> Result): Reply {

@@ -8,7 +8,7 @@ import java.nio.file.LinkOption
 /** Stages the new server beside the old runtime; never deletes an existing project. */
 internal class VersionedRuntimeStager(private val context: Context) {
     private val parent = File(context.filesDir, "managed-runtimes")
-    private val target = File(parent, "android-6")
+    private val target = File(parent, "android-7")
 
     companion object {
         internal fun existingRuntime(target: File, expected: String): Boolean {
@@ -31,7 +31,7 @@ internal class VersionedRuntimeStager(private val context: Context) {
         } else check(parent.mkdirs()) { "Unable to create managed runtime directory" }
         if (existingRuntime(target, expected)) return target
         progress("Preparing the new OpenCode runtime...")
-        val temporary = Files.createTempDirectory(parent.toPath(), ".android6-").toFile()
+        val temporary = Files.createTempDirectory(parent.toPath(), ".android7-").toFile()
         try {
             var count = 0
             copyAssets("runtime", temporary) {

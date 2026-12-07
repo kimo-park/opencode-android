@@ -22,9 +22,9 @@ class McpProtocolTest {
         assertEquals("2025-11-25", result(unknown)["protocolVersion"])
     }
 
-    @Test fun catalogContainsFiveNamedToolsAndCompleteSchemas() {
+    @Test fun catalogContainsSixNamedToolsAndCompleteSchemas() {
         val tools = result(McpProtocol.handle(request("tools/list"), noCall))["tools"] as List<*>
-        assertEquals(5, tools.size)
+        assertEquals(6, tools.size)
         assertEquals(McpProtocol.tools.map { it.name }.toSet(), tools.map { (it as Map<*, *>)["name"] }.toSet())
         tools.forEach {
             val schema = (it as Map<*, *>)["inputSchema"] as Map<*, *>
@@ -56,6 +56,17 @@ class McpProtocolTest {
             val r = McpProtocol.handle(request("tools/call", mapOf("name" to "android_clipboard", "arguments" to it)), noCall)
             assertEquals(-32602, error(r)["code"])
         }
+    }
+
+    @Test fun shareFileRequiresPath() {
+        val invalid = McpProtocol.handle(request("tools/call", mapOf("name" to "android_share_file")), noCall)
+        assertEquals(-32602, error(invalid)["code"])
+        val good = McpProtocol.handle(request("tools/call", mapOf("name" to "android_share_file", "arguments" to mapOf("path" to "image.png")))) { name, args ->
+            assertEquals("android_share_file", name)
+            assertEquals("image.png", args["path"])
+            McpProtocol.Result("requested")
+        }
+        assertEquals(false, result(good)["isError"])
     }
 
     @Test fun notificationsDoNotReceiveResponses() {

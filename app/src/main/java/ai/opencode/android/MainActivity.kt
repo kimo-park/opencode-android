@@ -92,23 +92,30 @@ class MainActivity : AppCompatActivity() {
             val target = uri ?: return@registerForActivityResult
             if (url == null) return@registerForActivityResult
             Thread {
-                runCatching {
-                    // Re-fetch from the loopback server with Basic auth (the SAF stream
-                    // is not the page's; DownloadListener only hands us the URL).
+                val saved = runCatching {
+                    // Only the effective local server may receive credentials. Never follow redirects.
+                    val port = OcServerService.controller(this)?.status()?.port ?: config.port
+                    check(FileTransferPolicy.localDownload(url, port)) { "Unsupported download address" }
                     val conn = URL(url).openConnection() as HttpURLConnection
-                    conn.setRequestProperty(
-                        "Authorization",
-                        "Basic " + Base64.getEncoder().encodeToString(
-                            "opencode:${config.password}".toByteArray(),
-                        ),
-                    )
-                    conn.connectTimeout = 10_000
-                    conn.readTimeout = 120_000
-                    conn.inputStream.use { input ->
-                        contentResolver.openOutputStream(target)?.use { input.copyTo(it) }
-                    }
-                    Logs.i("download saved to $target")
-                }.onFailure { Logs.e("download failed", it) }
+                    try {
+                        conn.instanceFollowRedirects = false
+                        conn.setRequestProperty(
+                            "Authorization",
+                            "Basic " + Base64.getEncoder().encodeToString(
+                                "opencode:${config.password}".toByteArray(),
+                            ),
+                        )
+                        conn.connectTimeout = 10_000
+                        conn.readTimeout = 120_000
+                        check(conn.responseCode in 200..299) { "Server returned an error" }
+                        val output = contentResolver.openOutputStream(target)
+                            ?: error("Destination could not be opened")
+                        conn.inputStream.use { input -> output.use { input.copyTo(it) } }
+                    } finally { conn.disconnect() }
+                }.isSuccess
+                runOnUiThread {
+                    Toast.makeText(this, if (saved) "File saved" else "Could not save file; the selected document may be incomplete.", Toast.LENGTH_LONG).show()
+                }
             }.start()
         }
 
@@ -161,10 +168,18 @@ class MainActivity : AppCompatActivity() {
             webViewClient = AppWebViewClient()
             webChromeClient = AppWebChromeClient()
             setDownloadListener { url, _, contentDisposition, _, _ ->
-                val filename = parseDownloadFilename(contentDisposition, url)
-                pendingDownloadUrl = url
-                runCatching { downloadLauncher.launch(filename) }
-                    .onFailure { Logs.e("download picker failed", it); pendingDownloadUrl = null }
+                val port = OcServerService.controller(this@MainActivity)?.status()?.port ?: config.port
+                if (!FileTransferPolicy.localDownload(url, port)) {
+                    // blob: URLs belong to the WebView and cannot be fetched by URLConnection.
+                    Toast.makeText(this@MainActivity, "This download type is not supported yet.", Toast.LENGTH_LONG).show()
+                } else if (pendingDownloadUrl != null) {
+                    Toast.makeText(this@MainActivity, "Finish the current download first.", Toast.LENGTH_SHORT).show()
+                } else {
+                    val filename = parseDownloadFilename(contentDisposition, url)
+                    pendingDownloadUrl = url
+                    runCatching { downloadLauncher.launch(filename) }
+                        .onFailure { pendingDownloadUrl = null; Toast.makeText(this@MainActivity, "Could not open the save picker.", Toast.LENGTH_LONG).show() }
+                }
             }
             addJavascriptInterface(OcPlatformBridge(this@MainActivity), "AndroidBridge")
             OcPlatformBridge.registerWebView(this)
@@ -350,7 +365,7 @@ class MainActivity : AppCompatActivity() {
             val previous = filePathCallback
             if (previous != null) previous.onReceiveValue(null)
             filePathCallback = callback
-            val accepted = fileChooserParams.acceptTypes?.takeIf { it.isNotEmpty() } ?: arrayOf("*/*")
+            val accepted = FileTransferPolicy.mimeTypes(fileChooserParams.acceptTypes)
             return runCatching {
                 fileChooser.launch(accepted)
                 true
@@ -358,8 +373,9 @@ class MainActivity : AppCompatActivity() {
                 if (!ok) {
                     callback.onReceiveValue(null)
                     filePathCallback = null
+                    Toast.makeText(this@MainActivity, "Could not open the file picker.", Toast.LENGTH_LONG).show()
                 }
-            }
+            }.let { true } // callback was handled even if Android could not launch the picker
         }
 
         override fun onPermissionRequest(request: PermissionRequest) {
@@ -436,6 +452,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        filePathCallback?.onReceiveValue(null)
+        filePathCallback = null
         OcPlatformBridge.unregisterWebView(webView)
         OcPlatformBridge.detach(this)
         binding.webRoot.removeView(webView)

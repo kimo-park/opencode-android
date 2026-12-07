@@ -11,13 +11,18 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.webkit.MimeTypeMap
 import android.os.BatteryManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import ai.opencode.android.FileTransferPolicy
 import ai.opencode.android.OcApp
 import ai.opencode.android.R
+import java.io.File
+import java.nio.file.Files
 import java.net.Inet4Address
 import java.net.URI
 import java.util.concurrent.atomic.AtomicBoolean
@@ -39,6 +44,7 @@ internal class AndroidTools(private val context: Context) : AutoCloseable {
         "android_clipboard" -> clipboard(args)
         "android_open" -> open(args)
         "android_share" -> share(args)
+        "android_share_file" -> shareFile(args)
         else -> McpProtocol.Result("Unknown tool.", true)
         }
     }
@@ -150,4 +156,55 @@ internal class AndroidTools(private val context: Context) : AutoCloseable {
             McpProtocol.Result("Android was asked to open the share chooser; the user decides whether to share.")
         }
     }
+
+    private fun shareFile(args: Map<String, Any?>): McpProtocol.Result {
+        val workspace = File(context.filesDir, "home/workspace")
+        val source = FileTransferPolicy.workspaceFile(workspace, args["path"] as String)
+            ?: return McpProtocol.Result("File not found inside the default workspace.", true)
+        val limit = 16L * 1024 * 1024
+        if (source.length() > limit) return McpProtocol.Result("File is larger than the 16 MiB sharing limit.", true)
+        // The copy is private cache, never the original; Android may later evict it.
+        val shareRoot = File(context.cacheDir, "shared")
+        if (!shareRoot.isDirectory && !shareRoot.mkdirs()) return McpProtocol.Result("Cannot prepare file sharing.", true)
+        val temporary = runCatching { Files.createTempDirectory(shareRoot.toPath(), "share-").toFile() }.getOrNull()
+            ?: return McpProtocol.Result("Cannot prepare file sharing.", true)
+        val safeName = source.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(160).ifBlank { "file" }
+        val copy = File(temporary, safeName)
+        var launched = false
+        try {
+            source.inputStream().use { input ->
+                copy.outputStream().use { output ->
+                    val buffer = ByteArray(32 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        if (total > limit) throw IllegalArgumentException("File too large")
+                        output.write(buffer, 0, count)
+                    }
+                }
+            }
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", copy)
+            val extension = source.extension.lowercase()
+            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
+            return AndroidToolForeground.confirm(
+                "The agent wants to share a copy of this workspace file:\n\n${source.path.take(500)}\n\nChoose an app in the next step.", active::get,
+            ) { activity ->
+                val send = Intent(Intent.ACTION_SEND).setType(mime).apply {
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    clipData = ClipData.newRawUri("Shared file", uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                activity.startActivity(Intent.createChooser(send, "Share file"))
+                launched = true
+                McpProtocol.Result("Android was asked to open the file share chooser. The user decides whether to send it.")
+            }
+        } catch (_: Exception) {
+            return McpProtocol.Result("Could not prepare the file for sharing.", true)
+        } finally {
+            if (!launched) { copy.delete(); temporary.delete() }
+        }
+    }
+
 }
