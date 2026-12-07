@@ -321,6 +321,14 @@ class ServerController(
             return SpawnOutcome.PERMANENT
         }
 
+        val skillDir = try {
+            VersionedSkillStager(context).stage()
+        } catch (t: Throwable) {
+            lastError = "Android skill staging failed: ${t.message ?: "unknown error"}"
+            appendLog(lastError!!)
+            return SpawnOutcome.PERMANENT
+        }
+
         val nativeLibDir = context.applicationInfo.nativeLibraryDir
         val bun = File(nativeLibDir, "libocbun.so")
         if (!bun.isFile) {
@@ -352,7 +360,7 @@ class ServerController(
                 gitPath = gitPath,
                 shimPath = stagedExec(nativeLibDir, "libocshim.so").takeIf { config.shimEnabled && it != null },
                 androidToolsUrl = tools?.url,
-                androidSkillDir = File(runtimeDir, "android-skills").absolutePath,
+                androidSkillDir = skillDir.absolutePath,
             ),
         )
 

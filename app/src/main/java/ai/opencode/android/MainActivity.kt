@@ -235,7 +235,7 @@ class MainActivity : AppCompatActivity() {
         val data = intent?.data ?: return
         if (data.scheme == "opencode") {
             pendingDeepLink = data.toString()
-            Logs.i("deep link: $pendingDeepLink")
+            Logs.i("Received OpenCode deep link")
         }
     }
 
@@ -331,27 +331,31 @@ class MainActivity : AppCompatActivity() {
     private inner class AppWebViewClient : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = request.url
+            val port = OcServerService.controller(this@MainActivity)?.status()?.port ?: config.port
+            val trusted = FileTransferPolicy.trustedUiOrigin(url.toString(), port)
+            // A subframe must never trigger an external activity. This does not by itself
+            // solve JavascriptInterface exposure to all frames; see the security review.
+            if (!request.isForMainFrame) return !trusted
             return when {
                 url.scheme == "opencode" -> {
                     pendingDeepLink = url.toString()
                     if (serverUp) deliverDeepLink()
                     true
                 }
-                // Keep the app inside loopback; everything else (provider OAuth, docs)
-                // opens in the external browser so the user can complete it there.
-                url.host == "127.0.0.1" || url.host == "localhost" -> false
-                else -> {
-                    runCatching {
-                        startActivity(Intent(Intent.ACTION_VIEW, url))
-                    }.onFailure { Logs.e("could not open $url", it) }
+                trusted -> false
+                url.scheme in setOf("http", "https", "mailto", "tel", "geo", "market") -> {
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, url)) }
+                        .onFailure { Logs.e("Could not open external address", it) }
                     true
                 }
+                else -> true
             }
         }
 
         override fun onPageFinished(view: WebView, url: String) {
             super.onPageFinished(view, url)
-            if (url.contains("127.0.0.1")) deliverDeepLink()
+            val port = OcServerService.controller(this@MainActivity)?.status()?.port ?: config.port
+            if (FileTransferPolicy.trustedUiOrigin(url, port)) deliverDeepLink()
         }
     }
 

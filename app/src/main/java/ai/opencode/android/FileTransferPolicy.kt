@@ -14,6 +14,12 @@ internal object FileTransferPolicy {
         return requested.distinct().toTypedArray()
     }
 
+    /** Limit privileged WebView top-level navigation to the effective loopback server. */
+    fun trustedUiOrigin(url: String, port: Int): Boolean = try {
+        val uri = URI(url)
+        uri.scheme == "http" && uri.host == "127.0.0.1" && uri.port == port && uri.userInfo == null
+    } catch (_: Exception) { false }
+
     fun localDownload(url: String, port: Int): Boolean = try {
         val uri = URI(url)
         uri.scheme == "http" && uri.host == "127.0.0.1" && uri.port == port &&

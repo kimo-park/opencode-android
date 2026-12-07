@@ -22,9 +22,9 @@ class McpProtocolTest {
         assertEquals("2025-11-25", result(unknown)["protocolVersion"])
     }
 
-    @Test fun catalogContainsSixNamedToolsAndCompleteSchemas() {
+    @Test fun catalogContainsNineNamedToolsAndCompleteSchemas() {
         val tools = result(McpProtocol.handle(request("tools/list"), noCall))["tools"] as List<*>
-        assertEquals(6, tools.size)
+        assertEquals(9, tools.size)
         assertEquals(McpProtocol.tools.map { it.name }.toSet(), tools.map { (it as Map<*, *>)["name"] }.toSet())
         tools.forEach {
             val schema = (it as Map<*, *>)["inputSchema"] as Map<*, *>
@@ -65,6 +65,25 @@ class McpProtocolTest {
             assertEquals("android_share_file", name)
             assertEquals("image.png", args["path"])
             McpProtocol.Result("requested")
+        }
+        assertEquals(false, result(good)["isError"])
+    }
+
+    @Test fun archiveSchemaEnforcesRequiredAndBooleanArguments() {
+        val absent = McpProtocol.handle(request("tools/call", mapOf("name" to "android_archive")), noCall)
+        assertEquals(-32602, error(absent)["code"])
+        val bad = McpProtocol.handle(request("tools/call", mapOf("name" to "android_archive", "arguments" to mapOf("path" to ".", "includeHidden" to "true"))), noCall)
+        assertEquals(-32602, error(bad)["code"])
+        val good = McpProtocol.handle(request("tools/call", mapOf("name" to "android_archive", "arguments" to mapOf("path" to ".", "includeHidden" to true)))) { n, args ->
+            assertEquals("android_archive", n); assertEquals(true, args["includeHidden"]); McpProtocol.Result("ok")
+        }
+        assertEquals(false, result(good)["isError"])
+    }
+    @Test fun saveDownloadsRequiresPath() {
+        val invalid = McpProtocol.handle(request("tools/call", mapOf("name" to "android_save_downloads")), noCall)
+        assertEquals(-32602, error(invalid)["code"])
+        val good = McpProtocol.handle(request("tools/call", mapOf("name" to "android_save_downloads", "arguments" to mapOf("path" to "report.zip")))) { n, _ ->
+            assertEquals("android_save_downloads", n); McpProtocol.Result("ok")
         }
         assertEquals(false, result(good)["isError"])
     }

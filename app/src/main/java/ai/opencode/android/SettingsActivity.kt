@@ -1,5 +1,6 @@
 package ai.opencode.android
 
+import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -18,6 +19,8 @@ import android.text.format.Formatter
 import java.io.File
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import ai.opencode.android.util.LogRedactor
+import ai.opencode.android.util.Diagnostics
 import ai.opencode.android.server.OcServerService
 import ai.opencode.android.server.ServerConfig
 import ai.opencode.android.server.ServerConstants
@@ -72,7 +75,7 @@ class SettingsActivity : AppCompatActivity() {
             fun present(name: String) = if (File(nativeDir, name).isFile) "present" else "missing"
             text = "Available storage: ${Formatter.formatFileSize(this@SettingsActivity, filesDir.usableSpace)}\n" +
                 "Bundled runtime: ${present("libocbun.so")} · Git: ${present("libocgit.so")} · search: ${present("libocrg.so")}\n" +
-                "Presence does not guarantee a tool will run. Logs below may contain private information."
+                "Presence does not guarantee a tool will run. Logs are filtered but may still contain private information."
             textSize = 12f
             setPadding(0, 0, 0, 16)
         })
@@ -155,6 +158,16 @@ class SettingsActivity : AppCompatActivity() {
             setPadding(0, 32, 0, 8)
         })
         root.addView(buttonRow(getString(R.string.settings_refresh_logs)) { refresh() })
+        root.addView(buttonRow("Review and share diagnostics") {
+            val report = Diagnostics.collect(this)
+            AlertDialog.Builder(this).setTitle("Review diagnostics before sharing")
+                .setMessage("Filtering is best effort and can miss secrets or private information. Review all content below; cancel if anything is sensitive. The chooser opens only after confirmation.\n\n" + report.preview())
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Share") { _, _ ->
+                    runCatching { startActivity(Diagnostics.shareIntent(this, report)) }
+                        .onFailure { android.widget.Toast.makeText(this, "Could not prepare diagnostics", android.widget.Toast.LENGTH_LONG).show() }
+                }.show()
+        })
         logText = TextView(this).apply {
             textSize = 10f
             setTextIsSelectable(true)
@@ -185,10 +198,10 @@ class SettingsActivity : AppCompatActivity() {
                 "RUNNING — http://127.0.0.1:${status.port} (pid ${status.pid}, up ${status.uptimeMillis / 1000}s)"
             ServerState.STARTING -> "STARTING…"
             ServerState.RESTARTING -> "RESTARTING… (attempt ${status?.restartCount ?: 0})"
-            ServerState.FAILED -> "FAILED: ${status?.lastError}"
+            ServerState.FAILED -> "FAILED: ${LogRedactor.redact(status?.lastError.orEmpty(), config.password)}"
             else -> "STOPPED"
         }
-        logText.text = controller?.logTail(120)?.ifEmpty { "(no log output yet)" } ?: "(no server running)"
+        logText.text = LogRedactor.redact(controller?.logTail(120)?.ifEmpty { "(no log output yet)" } ?: "(no server running)", config.password)
     }
 
     // ---- tiny layout helpers ----------------------------------------------------------

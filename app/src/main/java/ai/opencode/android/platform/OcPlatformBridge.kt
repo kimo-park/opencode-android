@@ -14,6 +14,7 @@ import android.webkit.WebView
 import androidx.core.app.NotificationCompat
 import ai.opencode.android.OcApp
 import ai.opencode.android.R
+import ai.opencode.android.util.LogRedactor
 import ai.opencode.android.server.OcServerService
 import ai.opencode.android.server.ServerConfig
 import org.json.JSONObject
@@ -59,13 +60,13 @@ class OcPlatformBridge(private val context: Context) {
             .put("pid", status?.pid ?: JSONObject.NULL)
             .put("uptimeMillis", status?.uptimeMillis ?: 0)
             .put("restartCount", status?.restartCount ?: 0)
-            .put("lastError", status?.lastError ?: JSONObject.NULL)
+            .put("lastError", status?.lastError?.let { LogRedactor.redact(it, config.password) } ?: JSONObject.NULL)
         return json.toString()
     }
 
     @JavascriptInterface
     fun getLogTail(limit: Int): String =
-        OcServerService.controller(context)?.logTail(limit.coerceIn(1, 500)) ?: ""
+        LogRedactor.redact(OcServerService.controller(context)?.logTail(limit.coerceIn(1, 500)) ?: "", config.password)
 
     @JavascriptInterface
     fun restartServer() {

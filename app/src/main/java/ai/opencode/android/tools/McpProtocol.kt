@@ -43,9 +43,17 @@ internal object McpProtocol {
         Tool("android_share", "Ask to share text using Android's share chooser.", mapOf(
             "text" to text("Text to share"), "title" to text("Optional chooser title"),
         ), listOf("text")),
-        Tool("android_share_file", "Ask to share a file from the default workspace using Android's chooser; requires foreground approval.", mapOf(
+        Tool("android_share_file", "Ask to share a file from the default workspace (up to 64 MiB) using Android's chooser; requires foreground approval.", mapOf(
             "path" to text("File path inside the default workspace, absolute or relative"),
         ), listOf("path")),
+        Tool("android_archive", "Create a bounded ZIP in default-workspace exports. Hidden files are excluded by default; do not archive secrets without informed consent.", mapOf(
+            "path" to text("Workspace-relative file or folder path"), "name" to text("Optional simple archive name"),
+            "includeHidden" to mapOf("type" to "boolean", "description" to "Include hidden files only when explicitly requested"),
+        ), listOf("path")),
+        Tool("android_save_downloads", "Ask permission to copy a file from the default workspace into Downloads/OpenCode.", mapOf(
+            "path" to text("Path of the workspace file to save, up to 64 MiB"),
+        ), listOf("path")),
+        Tool("android_export_diagnostics", "Ask the user to review a filtered diagnostics report and open the share chooser; filtering is not guaranteed to remove secrets.", emptyMap()),
     )
 
     fun handle(request: Map<String, Any?>, call: (String, Map<String, Any?>) -> Result): Reply {
@@ -89,6 +97,7 @@ internal object McpProtocol {
                     when (tool.properties[key]?.get("type")) {
                         "string" -> value is String && value.length <= 16384
                         "integer" -> value is Int || value is Long
+                        "boolean" -> value is Boolean
                         else -> false
                     }
                 }

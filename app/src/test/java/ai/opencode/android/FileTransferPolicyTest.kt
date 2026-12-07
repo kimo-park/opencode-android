@@ -33,4 +33,10 @@ class FileTransferPolicyTest {
             assertNull(FileTransferPolicy.workspaceFile(root, "link"))
         } finally { dir.deleteRecursively() }
     }
+    @org.junit.Test fun trustedUiRequiresExactLoopbackAndPort() {
+        org.junit.Assert.assertTrue(FileTransferPolicy.trustedUiOrigin("http://127.0.0.1:4096/#/session", 4096))
+        for (bad in listOf("http://127.0.0.1:4097/", "http://localhost:4096/", "http://127.0.0.1.evil:4096/", "https://127.0.0.1:4096/", "http://user@127.0.0.1:4096/", "file:///tmp/test")) {
+            org.junit.Assert.assertFalse(bad, FileTransferPolicy.trustedUiOrigin(bad, 4096))
+        }
+    }
 }

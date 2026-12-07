@@ -1,17 +1,17 @@
 ---
 name: android-tools
-description: Use the built-in Android device, notification, clipboard, open and share tools safely.
+description: Use the built-in Android device, file and notification tools safely.
 ---
 
 # Android tools
 
-The Android toolbox may offer device information, notifications, clipboard access, opening an address, sharing text, and sharing a file from the default workspace. Use the available Android tools instead of assuming shell commands like `am` or `content` work.
+Use available Android tools instead of assuming shell commands like `am`, `zip`, or `content` exist. Tool availability depends on the current version, model support and Android permissions.
 
-- Clipboard operations require the app in the foreground and an explicit native confirmation. Never read a clipboard without a relevant user request; it may contain secrets.
-- Opening addresses and sharing require foreground approval. Tell the user if Android blocks the action. Sharing only opens the chooser; the user chooses whether to send.
-- Use notifications for requested or useful updates, without placing passwords or private content in them.
-- A denied request is final; don't repeatedly ask or try to bypass it.
-- Availability depends on Android permissions, configuration and the current model's tool support.
-
-- `android_share_file` shares a temporary copy of a file in the default workspace (up to 16 MiB); it requires foreground approval and opens the chooser. It does not confirm delivery or save to Downloads. Do not share secrets without the user's informed request.
-- The default shell is Android's `/system/bin/sh`; Bash is not bundled. Check whether other programs are available rather than guessing. The server binds to loopback.
+- `android_archive` creates a bounded ZIP in the default workspace's `exports/`. Give it a workspace-relative path. Hidden files are excluded by default; `includeHidden` may include secrets. Review contents and get informed permission before sharing. Limits are 20,000 traversed entries, 200 MiB uncompressed and 64 MiB compressed. Symlinks are rejected, and `exports/` is excluded. A ZIP is not automatically a full project/session/provider backup.
+- `android_share_file` shares a temporary copy from the default workspace (up to 64 MiB). Foreground approval and the Android chooser are required; opening the chooser does not prove delivery. Do not share secrets without an informed user request.
+- `android_save_downloads` copies a default-workspace file (up to 64 MiB) into Downloads/OpenCode, after foreground approval. It does not alter the original. A successfully saved file can be visible to other apps and users with access to Downloads. The user may need to open Downloads if notifications or a compatible viewer are unavailable.
+- `android_export_diagnostics` asks the user to review a filtered report and opens the chooser only with foreground approval. Filtering can miss secrets; never claim the report is safe or that it was sent.
+- For long work or when the user needs to respond, use `android_notify` when useful and appropriate. Do not include passwords, keys, private file contents or sensitive task details. Notifications depend on Android settings; submitting one does not guarantee delivery, and it opens the app, not necessarily the originating session. There is no automatic task-completion observer.
+- Clipboard operations require an explicit native foreground confirmation. Never read the clipboard without a relevant user request; it may contain secrets. Opening addresses and sharing also require foreground approval. A denial is final; do not repeatedly ask or try to bypass it.
+- Android's default shell is `/system/bin/sh`; Bash is not bundled. Check whether commands are present rather than guessing. The server binds to loopback. Shared storage such as `/sdcard` can behave differently from a normal filesystem; operations like recursive deletion can fail. Never delete user data to work around a failure.
+- Long command output may be truncated: if needed, redirect output to a user-approved file and inspect small slices. Prefer generating shareable artifacts inside the default workspace.

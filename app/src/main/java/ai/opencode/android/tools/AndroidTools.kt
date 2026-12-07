@@ -2,6 +2,8 @@ package ai.opencode.android.tools
 
 import android.Manifest
 import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ContentValues
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -14,18 +16,23 @@ import android.net.Uri
 import android.webkit.MimeTypeMap
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import ai.opencode.android.FileTransferPolicy
 import ai.opencode.android.OcApp
+import ai.opencode.android.MainActivity
+import ai.opencode.android.util.Diagnostics
 import ai.opencode.android.R
 import java.io.File
 import java.nio.file.Files
 import java.net.Inet4Address
 import java.net.URI
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.UUID
 
 /** Android operations. Clipboard, opening and sharing always require native confirmation. */
 internal class AndroidTools(private val context: Context) : AutoCloseable {
@@ -45,6 +52,9 @@ internal class AndroidTools(private val context: Context) : AutoCloseable {
         "android_open" -> open(args)
         "android_share" -> share(args)
         "android_share_file" -> shareFile(args)
+        "android_archive" -> archive(args)
+        "android_save_downloads" -> saveDownloads(args)
+        "android_export_diagnostics" -> exportDiagnostics()
         else -> McpProtocol.Result("Unknown tool.", true)
         }
     }
@@ -80,7 +90,8 @@ internal class AndroidTools(private val context: Context) : AutoCloseable {
             "Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
             "ABI: ${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}",
             "App: $version", "Battery: $percent; charging: $charging",
-            "Storage: ${fs.usableSpace} bytes available of ${fs.totalSpace} bytes",
+            "App storage: ${fs.usableSpace} bytes available of ${fs.totalSpace} bytes",
+            "Primary external storage: ${Environment.getExternalStorageDirectory().usableSpace} bytes available (approximate)",
             "Network: $networkType; IPv4: $ip",
             "Screen: ${(metrics.widthPixels / metrics.density).toInt()} x ${(metrics.heightPixels / metrics.density).toInt()} dp",
         ).joinToString("\n"))
@@ -100,7 +111,10 @@ internal class AndroidTools(private val context: Context) : AutoCloseable {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return McpProtocol.Result("Notifications unavailable.", true)
         if (manager.getNotificationChannel(OcApp.CHANNEL_GENERAL)?.importance == NotificationManager.IMPORTANCE_NONE)
             return McpProtocol.Result("The general notification channel is disabled in Android settings.", true)
+        val launch = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val pending = PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(context, OcApp.CHANNEL_GENERAL)
+            .setContentIntent(pending)
             .setSmallIcon(R.drawable.ic_stat_opencode).setContentTitle(title).setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body)).setAutoCancel(true).build()
         manager.notify(id, notification)
@@ -160,9 +174,9 @@ internal class AndroidTools(private val context: Context) : AutoCloseable {
     private fun shareFile(args: Map<String, Any?>): McpProtocol.Result {
         val workspace = File(context.filesDir, "home/workspace")
         val source = FileTransferPolicy.workspaceFile(workspace, args["path"] as String)
-            ?: return McpProtocol.Result("File not found inside the default workspace.", true)
-        val limit = 16L * 1024 * 1024
-        if (source.length() > limit) return McpProtocol.Result("File is larger than the 16 MiB sharing limit.", true)
+            ?: return McpProtocol.Result("File not found or outside default workspace. Requested: ${(args["path"] as String).take(250)}; workspace: ${workspace.absolutePath}; limit: 64 MiB.", true)
+        val limit = 64L * 1024 * 1024
+        if (source.length() > limit) return McpProtocol.Result("File is larger than the 64 MiB sharing limit: ${source.path}", true)
         // The copy is private cache, never the original; Android may later evict it.
         val shareRoot = File(context.cacheDir, "shared")
         if (!shareRoot.isDirectory && !shareRoot.mkdirs()) return McpProtocol.Result("Cannot prepare file sharing.", true)
@@ -205,6 +219,91 @@ internal class AndroidTools(private val context: Context) : AutoCloseable {
         } finally {
             if (!launched) { copy.delete(); temporary.delete() }
         }
+    }
+
+    private fun exportDiagnostics(): McpProtocol.Result {
+        val report = Diagnostics.collect(context)
+        val message = "The agent requests sharing diagnostics. Filtering may miss secrets or private information. Review the entire report below and deny if sensitive. The chooser opens only if you allow.\n\n" + report.preview()
+        return AndroidToolForeground.confirm(message, active::get) { activity ->
+            activity.startActivity(Diagnostics.shareIntent(activity, report))
+            McpProtocol.Result("Opened the diagnostics share chooser; the user decides whether to send it.")
+        }
+    }
+
+    private fun archive(args: Map<String, Any?>): McpProtocol.Result {
+        val root = File(context.filesDir, "home/workspace")
+        return try {
+            val result = WorkspaceArchive.create(root, args["path"] as String, args["name"] as? String, args["includeHidden"] as? Boolean ?: false, active = active::get)
+            McpProtocol.Result("Created ${result.file.path}; ${result.file.length()} bytes; ${result.entries} files; ${result.inputBytes} uncompressed bytes. Hidden files excluded unless explicitly requested. Review before sharing: an archive may contain secrets.")
+        } catch (e: IllegalArgumentException) { McpProtocol.Result("Archive failed: ${e.message ?: "invalid input"}", true) }
+        catch (_: Exception) { McpProtocol.Result("Archive failed or was cancelled; no completed archive was created.", true) }
+    }
+
+    private fun notifySavedFile(uri: Uri, mime: String): String {
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled() ||
+            (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED))
+            return "Notifications are disabled; open Downloads to find it."
+        return try {
+            val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (view.resolveActivity(context.packageManager) == null) return "No app was found to open it from a notification; use Downloads."
+            val id = (System.currentTimeMillis() and 0x7fffffff).toInt().let { if (it == 1001) it + 1 else it }
+            val pending = PendingIntent.getActivity(context, id, view, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val n = NotificationCompat.Builder(context, OcApp.CHANNEL_GENERAL)
+                .setSmallIcon(R.drawable.ic_stat_opencode).setContentTitle("File saved")
+                .setContentText("Tap to open your saved file").setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setContentIntent(pending).setAutoCancel(true).build()
+            NotificationManagerCompat.from(context).notify(id, n)
+            "A tap-to-open notification was submitted if the channel allows it."
+        } catch (_: Exception) { "Notification unavailable; open Downloads to find it." }
+    }
+
+    private fun saveDownloads(args: Map<String, Any?>): McpProtocol.Result {
+        val workspace = File(context.filesDir, "home/workspace")
+        val source = FileTransferPolicy.workspaceFile(workspace, args["path"] as String)
+            ?: return McpProtocol.Result("File not found inside default workspace: ${workspace.absolutePath}.", true)
+        val limit = 64L * 1024 * 1024
+        if (source.length() > limit) return McpProtocol.Result("File exceeds the 64 MiB save limit.", true)
+        val safeName = source.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(150).ifBlank { "file" }
+        val dot = safeName.lastIndexOf('.').takeIf { it > 0 } ?: safeName.length
+        val destName = safeName.substring(0, dot) + "-" + UUID.randomUUID().toString().take(8) + safeName.substring(dot)
+        val approval = AndroidToolForeground.confirm("The agent wants to save a copy of this file to Downloads/OpenCode:\n\n${source.path.take(500)}\n\nDestination name: $destName\n\nOther apps and people with access to Downloads may be able to see it.", active::get) {
+            McpProtocol.Result("Approved")
+        }
+        if (approval.error) return approval
+        if (!active.get()) return McpProtocol.Result("Android tools are stopped.", true)
+        val ext = source.extension.lowercase()
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+        val resolver = context.contentResolver
+        var destination: Uri? = null
+        var published = false
+        try {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, destName)
+                put(MediaStore.Downloads.MIME_TYPE, mime)
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/OpenCode")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            destination = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: return McpProtocol.Result("Could not create the Downloads entry.", true)
+            val output = resolver.openOutputStream(destination, "w") ?: error("Cannot open destination")
+            output.use { out ->
+                Files.newInputStream(source.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS).use { input ->
+                    val buf = ByteArray(32 * 1024); var total = 0L
+                    while (true) {
+                        check(active.get())
+                        val n = input.read(buf); if (n < 0) break
+                        total += n; require(total <= limit); out.write(buf, 0, n)
+                    }
+                }
+            }
+            check(active.get())
+            val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+            if (resolver.update(destination, done, null, null) != 1) error("Could not publish download")
+            published = true
+            val notice = notifySavedFile(destination, mime)
+            return McpProtocol.Result("Saved copy to Downloads/OpenCode/$destName ($mime). URI: $destination. $notice")
+        } catch (_: Exception) { return McpProtocol.Result("Could not save the file to Downloads; the original was not changed.", true) }
+        finally { if (!published && destination != null) runCatching { resolver.delete(destination, null, null) } }
     }
 
 }

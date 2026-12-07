@@ -2,6 +2,7 @@ package ai.opencode.android.util
 
 import android.content.Context
 import android.util.Log
+import ai.opencode.android.server.ServerConfig
 
 object Logs {
     private const val TAG = "OpenCodeAndroid"
@@ -11,12 +12,14 @@ object Logs {
         appContext = context.applicationContext
     }
 
-    fun i(message: String) = Log.i(TAG, message)
-    fun w(message: String, t: Throwable? = null) = Log.w(TAG, message, t)
-    fun e(message: String, t: Throwable? = null) = Log.e(TAG, message, t)
+    private fun clean(value: String): String = LogRedactor.redact(value, appContext?.let { ServerConfig.get(it).password })
+    fun i(message: String) = Log.i(TAG, clean(message))
+    fun w(message: String, t: Throwable? = null) = Log.w(TAG, clean(message + (t?.let { "\n" + Log.getStackTraceString(it) } ?: "")))
+    fun e(message: String, t: Throwable? = null) = Log.e(TAG, clean(message + (t?.let { "\n" + Log.getStackTraceString(it) } ?: "")))
 
-    /** High-volume channel for the server process output. */
+    /** Best-effort redaction is not a guarantee that logcat contains no private data. */
     fun server(line: String) {
-        if (line.length > 4000) Log.i(TAG, line.take(4000) + "…") else Log.i(TAG, line)
+        val filtered = clean(line)
+        Log.i(TAG, if (filtered.length > 4000) filtered.take(4000) + "…" else filtered)
     }
 }
