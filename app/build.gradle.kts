@@ -11,8 +11,8 @@ android {
         applicationId = "ai.opencode.android"
         minSdk = 30 // Android 11+: MANAGE_EXTERNAL_STORAGE flow, modern FGS types, current WebView baseline.
         targetSdk = 35
-        versionCode = 7
-        versionName = "2.4.4-android.7"
+        versionCode = 8
+        versionName = "2.4.4-android.8"
 
         // NOTE: no ndk.abiFilters here — AGP rejects ndk abiFilters when splits.abi is
         // configured (they must agree, and the splits list drives native packaging).
@@ -42,9 +42,10 @@ android {
         }
     }
 
-    // Optional private debug key for repeatable sideload updates. The keystore and
-    // passwords remain outside the repository; ordinary local builds use AGP's
-    // default debug key when OC_ANDROID_KEYSTORE is unset.
+    // Existing private signing key for compatible sideload updates. The keystore
+    // and passwords stay outside the repository. Debug builds may use AGP's
+    // default key if these variables are not set; release builds must be signed
+    // with the existing project key before distributing an in-place update.
     val privateDebugKeystore = providers.environmentVariable("OC_ANDROID_KEYSTORE").orNull
     if (privateDebugKeystore != null) {
         signingConfigs.create("privateDebug") {
@@ -57,14 +58,12 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro",
-            )
-            // Signing is intentionally not configured here; wire a signingConfig in CI or
-            // locally (see docs/REVIEW_GUIDE.md). Unsigned release builds still assemble.
+            isDebuggable = false
+            // Keep the first non-debuggable build behavior as close to .7 as possible.
+            // Code/resource shrinking needs separate end-to-end device verification.
+            isMinifyEnabled = false
+            isShrinkResources = false
+            if (privateDebugKeystore != null) signingConfig = signingConfigs.getByName("privateDebug")
         }
         debug {
             isMinifyEnabled = false
