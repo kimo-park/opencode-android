@@ -6,9 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
-# This repo deliberately NEVER packages an APK/AAB. CI is limited to source-level
-# validation: patch applicability, Kotlin compilation, JVM unit tests, and (in a
-# separate heavy job) the JS bundle + web UI archive build, uploaded as artifacts.
+# No signing keys or packaged APKs in CI. Kotlin tests and patch checks run on
+# changes; the resource-heavy payload build is available by manual dispatch only.
+permissions:
+  contents: read
 
 jobs:
   patches-apply:
@@ -57,7 +58,8 @@ jobs:
           if-no-files-found: ignore
 
   payload-build:
-    name: Build server bundle + web UI archive (artifact only)
+    name: Build server bundle + web UI archive (manual, artifact only)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest # 16 GB RAM — the vite step that OOMs on 2 GB machines fits here
     needs: [patches-apply]
     steps:
