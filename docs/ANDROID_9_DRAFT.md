@@ -1,5 +1,7 @@
 # Android .9 — file tools and diagnostics test release
 
+> Historical pre-promotion notes. The owner later reported .8 and .9 work and requested both be made regular releases; their phone agent reports .9 tools are available but had not individually tested archive, Downloads, sharing, diagnostics or notifications. See [RELEASE_ROADMAP.md](RELEASE_ROADMAP.md) and [ANDROID_9_PHONE_CHECKLIST.md](ANDROID_9_PHONE_CHECKLIST.md) for current status.
+
 This is an independent OpenCode Android port, not an official upstream release. This build is a **prerelease** and has not been tested on a phone. It is not completion of the larger update.
 
 ## New and improved
