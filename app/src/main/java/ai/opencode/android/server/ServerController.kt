@@ -2,6 +2,7 @@ package ai.opencode.android.server
 
 import android.content.Context
 import ai.opencode.android.util.Logs
+import ai.opencode.android.util.LogRedactor
 import ai.opencode.android.tools.AndroidToolsEndpoint
 import java.io.File
 import java.net.HttpURLConnection
@@ -471,12 +472,7 @@ class ServerController(
         proc.inputStream.bufferedReader().forEachLine { line ->
             val trimmed = line.trimEnd()
             if (trimmed.isNotEmpty()) {
-                Logs.server(trimmed)
-                synchronized(logRing) {
-                    logRing.addLast(trimmed)
-                    while (logRing.size > 500) logRing.removeFirst()
-                }
-                runCatching { logFile.appendText("$trimmed\n") }
+                appendLog(trimmed)
             }
         }
         val code = runCatching { proc.waitFor() }.getOrNull()
@@ -520,12 +516,20 @@ class ServerController(
     }
 
     private fun appendLog(line: String) {
-        Logs.server(line)
+        // New logs are filtered and bounded. Existing files are not deleted or rewritten;
+        // filtering is not a guarantee that all private information is removed.
+        val safe = LogRedactor.redact(line, config.password).take(4000)
+        Logs.server(safe)
         synchronized(logRing) {
-            logRing.addLast(line)
+            logRing.addLast(safe)
             while (logRing.size > 500) logRing.removeFirst()
+            runCatching {
+                val payload = (safe + "\n").toByteArray(Charsets.UTF_8)
+                if (logFile.length() + payload.size <= 2L * 1024 * 1024) {
+                    logFile.appendBytes(payload)
+                }
+            }
         }
-        runCatching { logFile.appendText("$line\n") }
     }
 
     private fun sleepQuiet(ms: Long) {

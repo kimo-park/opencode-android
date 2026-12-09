@@ -12,7 +12,7 @@ internal class VersionedSkillStager(private val context: Context) {
             if (Files.exists(parent.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                 check(!Files.isSymbolicLink(parent.toPath()) && parent.isDirectory) { "Unexpected skill parent" }
             } else check(parent.mkdirs()) { "Cannot prepare skill directory" }
-            val target = File(parent, "android-9")
+            val target = File(parent, "android-10")
             fun verify(): File {
                 check(!Files.isSymbolicLink(target.toPath()) && target.isDirectory) { "Unexpected skill location" }
                 val folder = File(target, "android-tools")
@@ -22,7 +22,7 @@ internal class VersionedSkillStager(private val context: Context) {
                 return target
             }
             if (Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)) return verify()
-            val temp = Files.createTempDirectory(parent.toPath(), ".skill9-").toFile()
+            val temp = Files.createTempDirectory(parent.toPath(), ".skill10-").toFile()
             try {
                 val folder = File(temp, "android-tools")
                 check(folder.mkdir())

@@ -55,6 +55,9 @@ internal class AndroidTools(private val context: Context) : AutoCloseable {
         "android_archive" -> archive(args)
         "android_save_downloads" -> saveDownloads(args)
         "android_export_diagnostics" -> exportDiagnostics()
+        "android_capabilities" -> capabilities()
+        "android_extract_zip" -> extractZip(args)
+        "android_resize_image" -> resizeImage(args)
         else -> McpProtocol.Result("Unknown tool.", true)
         }
     }
@@ -220,6 +223,35 @@ internal class AndroidTools(private val context: Context) : AutoCloseable {
             if (!launched) { copy.delete(); temporary.delete() }
         }
     }
+
+    private fun capabilities(): McpProtocol.Result {
+        val nativeDir = File(context.applicationInfo.nativeLibraryDir)
+        fun present(name: String): String = if (File(nativeDir, name).isFile) "present; execution not checked" else "not found"
+        val root = File(context.filesDir, "home/workspace")
+        return McpProtocol.Result(listOf(
+            "Execution environment: standalone Android app, ABI ${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}",
+            "Bun runtime: ${present("libocbun.so")}", "Search (ripgrep): ${present("libocrg.so")}",
+            "Persistent terminal helper: ${present("libocpty.so")}", "Bundled Git: ${present("libocgit.so")}; current build does not support HTTPS remotes",
+            "Default shell: /system/bin/sh; available: ${File("/system/bin/sh").isFile}; Bash is not bundled unless separately verified",
+            "Python, FFmpeg and arbitrary package installation: not bundled/verified; downloaded binaries may not execute on Android.",
+            "Native Android tools: archive, extract ZIP, resize image, share, save Downloads, diagnostics, notifications and device info; platform behavior needs phone testing.",
+            "No Termux or remote execution backend configured by this tool. Model/vision capability is not checked.",
+            "Default workspace: ${root.absolutePath}; available storage: ${context.filesDir.usableSpace} bytes.",
+            "File presence is not proof of execution; check availability and user approval before use."
+        ).joinToString("\n"))
+    }
+    private fun extractZip(args: Map<String, Any?>): McpProtocol.Result = try {
+        val result = WorkspaceFiles.extract(File(context.filesDir, "home/workspace"), args["path"] as String, active::get)
+        McpProtocol.Result("Extracted ${result.files} files (${result.bytes} bytes) into new folder ${result.directory.path}. Original ZIP was not changed.")
+    } catch (e: IllegalArgumentException) { McpProtocol.Result("Could not extract ZIP: ${e.message ?: "invalid input"}", true) }
+      catch (_: Exception) { McpProtocol.Result("ZIP extraction failed or was cancelled; no completed output was created.", true) }
+    private fun resizeImage(args: Map<String, Any?>): McpProtocol.Result = try {
+        val width = (args["maxWidth"] as Number).toLong(); val height = (args["maxHeight"] as Number).toLong()
+        require(width in 1..2048 && height in 1..2048) { "Dimensions must be 1 to 2048 pixels" }
+        val result = ImageTools.resize(File(context.filesDir, "home/workspace"), args["path"] as String, width.toInt(), height.toInt(), active::get)
+        McpProtocol.Result("Created ${result.output.path}: ${result.width}x${result.height} PNG from ${result.inputWidth}x${result.inputHeight}. Original unchanged; EXIF orientation and metadata are not preserved.")
+    } catch (e: IllegalArgumentException) { McpProtocol.Result("Image resize failed: ${e.message ?: "invalid input"}", true) }
+      catch (_: Exception) { McpProtocol.Result("Image resize failed or was cancelled; no completed output was created.", true) }
 
     private fun exportDiagnostics(): McpProtocol.Result {
         val report = Diagnostics.collect(context)

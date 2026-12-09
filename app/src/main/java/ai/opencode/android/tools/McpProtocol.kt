@@ -54,6 +54,15 @@ internal object McpProtocol {
             "path" to text("Path of the workspace file to save, up to 64 MiB"),
         ), listOf("path")),
         Tool("android_export_diagnostics", "Ask the user to review a filtered diagnostics report and open the share chooser; filtering is not guaranteed to remove secrets.", emptyMap()),
+        Tool("android_capabilities", "Report bundled runtime file presence, Android storage and tool limitations; presence does not prove execution.", emptyMap()),
+        Tool("android_extract_zip", "Extract a ZIP from default workspace into a new exports folder, with path and size limits; originals are not overwritten.", mapOf(
+            "path" to text("Workspace ZIP path, at most 64 MiB compressed"),
+        ), listOf("path")),
+        Tool("android_resize_image", "Resize a JPEG, PNG or WebP workspace image into a new PNG in exports. Image metadata and EXIF orientation are not preserved.", mapOf(
+            "path" to text("Workspace image path"),
+            "maxWidth" to mapOf("type" to "integer", "description" to "Maximum width in pixels, 1 to 2048"),
+            "maxHeight" to mapOf("type" to "integer", "description" to "Maximum height in pixels, 1 to 2048"),
+        ), listOf("path", "maxWidth", "maxHeight")),
     )
 
     fun handle(request: Map<String, Any?>, call: (String, Map<String, Any?>) -> Result): Reply {

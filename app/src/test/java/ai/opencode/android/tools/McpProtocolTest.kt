@@ -22,9 +22,9 @@ class McpProtocolTest {
         assertEquals("2025-11-25", result(unknown)["protocolVersion"])
     }
 
-    @Test fun catalogContainsNineNamedToolsAndCompleteSchemas() {
+    @Test fun catalogContainsTwelveNamedToolsAndCompleteSchemas() {
         val tools = result(McpProtocol.handle(request("tools/list"), noCall))["tools"] as List<*>
-        assertEquals(9, tools.size)
+        assertEquals(12, tools.size)
         assertEquals(McpProtocol.tools.map { it.name }.toSet(), tools.map { (it as Map<*, *>)["name"] }.toSet())
         tools.forEach {
             val schema = (it as Map<*, *>)["inputSchema"] as Map<*, *>
@@ -86,6 +86,19 @@ class McpProtocolTest {
             assertEquals("android_save_downloads", n); McpProtocol.Result("ok")
         }
         assertEquals(false, result(good)["isError"])
+    }
+
+    @Test fun newToolsRequireCorrectArguments() {
+        for (name in listOf("android_extract_zip", "android_resize_image")) {
+            val invalid = McpProtocol.handle(request("tools/call", mapOf("name" to name)), noCall)
+            assertEquals(-32602, error(invalid)["code"])
+        }
+        val bad = McpProtocol.handle(request("tools/call", mapOf("name" to "android_resize_image", "arguments" to mapOf("path" to "a.png", "maxWidth" to "500", "maxHeight" to 500))), noCall)
+        assertEquals(-32602, error(bad)["code"])
+        for ((name, args) in listOf("android_capabilities" to emptyMap<String, Any>(), "android_extract_zip" to mapOf("path" to "test.zip"), "android_resize_image" to mapOf("path" to "a.png", "maxWidth" to 100, "maxHeight" to 200))) {
+            val reply = McpProtocol.handle(request("tools/call", mapOf("name" to name, "arguments" to args))) { actual, _ -> assertEquals(name, actual); McpProtocol.Result("ok") }
+            assertEquals(false, result(reply)["isError"])
+        }
     }
 
     @Test fun notificationsDoNotReceiveResponses() {
