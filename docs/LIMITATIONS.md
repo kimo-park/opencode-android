@@ -95,11 +95,16 @@ rg/pty, if such env seams exist per server.)
 
 ## 10. close_range shim scope
 
-The NDK shim emulates `close_range(2)` via `/proc/self/fd` scan + `close()` loop:
-not atomic w.r.t. other threads (upstream usage is single-threaded at call sites),
-ignores `CLOSE_RANGE_UNSHARE`. Default-enabled only on API 31–32 (where the zygote
-seccomp trap was observed); toggleable in Settings. If a future Android version traps
-it again, flipping the toggle is a user-visible fix without a reinstall.
+The published .9 APKs do **not** contain `libocshim.so`, so the setting alone cannot
+activate it in that release. Compatibility on Android 12/12L is not established.
+
+The optional source shim enumerates `/proc/self/fd` and closes descriptors or sets
+close-on-exec. It is not atomic against concurrent descriptor changes and explicitly
+rejects `CLOSE_RANGE_UNSHARE`, which it cannot safely emulate. It has limited host
+regression tests and compiles for both Android ABIs, but its behavior with the bundled
+Bun and Android seccomp is **UNVERIFIED** on a device. Build with
+`-Poc.build.shim=false` to omit it, matching .9. The setting activates it only if it is
+actually bundled; enabling it must not be portrayed as a proven compatibility fix.
 
 ## 11. x86_64 emulator images with 16 KB pages
 

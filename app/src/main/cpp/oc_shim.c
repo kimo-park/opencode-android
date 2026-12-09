@@ -1,48 +1,30 @@
 /*
- * oc_shim.c — LD_PRELOAD shim emulating close_range(2) for Bun-for-Android.
+ * Optional close_range interposer for the Android Bun runtime.
  *
- * Background
- * ----------
- * Android 12/12L (API 31-32) zygote seccomp policies trap the close_range syscall
- * (SECCOMP_RET_TRAP → SIGSYS). Bun's Android runtime calls close_range(2) through the
- * PLT early in startup (and Bun.spawn paths may call it again); the trap kills the
- * process before it can log anything. The termux-bun project (which repackages the
- * official bun-linux-aarch64-android builds) ships an equivalent shim for the same
- * reason.
- *
- * This library interposes the close_range symbol and implements it by scanning
- * /proc/self/fd and issuing plain close(2) (or fcntl FD_CLOEXEC for
- * CLOSE_RANGE_CLOEXEC) on each descriptor in range. Semantics notes:
- *
- *  - close_range(2) returns 0 when the range contains no open descriptors; so does
- *    this emulation (we only propagate real errors from close/fcntl).
- *  - The real syscall closes atomically w.r.t. other threads; this emulation does
- *    not. Bun's usage (closing inherited fds at startup / in child setup) is
- *    single-threaded at the call sites we observed, so this is acceptable.
- *  - CLOSE_RANGE_UNSHARE is ignored (it only affects the caller's fs/shared table
- *    membership; no known user on Android needs it here).
- *
- * Visibility: only close_range is exported (-fvisibility=hidden + OC_EXPORT).
+ * This is a bounded-semantics fallback, not an atomic replacement for the kernel
+ * syscall: the open-fd list can change between enumeration and operation. It must
+ * not be used where other threads concurrently create, close, or reuse fds.
+ * CLOSE_RANGE_UNSHARE cannot be emulated safely and is explicitly rejected.
+ * Its actual interaction with the bundled Bun on Android still requires device
+ * testing; a successful native build or host test does not prove compatibility.
  */
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <stdint.h>
 #include <stdlib.h>
-#include <string.h>
-#include <sys/types.h>
 #include <unistd.h>
 
 #define OC_EXPORT __attribute__((visibility("default")))
 
-#ifndef CLOSE_RANGE_CLOEXEC
-#define CLOSE_RANGE_CLOEXEC (1U << 1)
-#endif
 #ifndef CLOSE_RANGE_UNSHARE
-#define CLOSE_RANGE_UNSHARE (1U << 2)
+#define CLOSE_RANGE_UNSHARE (1U << 1)
 #endif
-#define OC_UINT_MAX 0xFFFFFFFFU
+#ifndef CLOSE_RANGE_CLOEXEC
+#define CLOSE_RANGE_CLOEXEC (1U << 2)
+#endif
 
-/* Grow-able array of fds collected from /proc/self/fd. */
 struct fd_list {
     int *items;
     size_t len;
@@ -51,6 +33,7 @@ struct fd_list {
 
 static int fd_list_push(struct fd_list *list, int fd) {
     if (list->len == list->cap) {
+        if (list->cap > SIZE_MAX / 2 / sizeof(int)) { errno = ENOMEM; return -1; }
         size_t cap = list->cap ? list->cap * 2 : 32;
         int *grown = realloc(list->items, cap * sizeof(int));
         if (grown == NULL) return -1;
@@ -61,59 +44,56 @@ static int fd_list_push(struct fd_list *list, int fd) {
     return 0;
 }
 
-/* Read /proc/self/fd once and collect every open fd in [first, last]. */
 static int collect_fds(unsigned int first, unsigned int last, struct fd_list *out) {
-    out->items = NULL;
-    out->len = 0;
-    out->cap = 0;
-
+    *out = (struct fd_list){0};
     DIR *dir = opendir("/proc/self/fd");
     if (dir == NULL) return -1;
-
-    int result = 0;
-    struct dirent *entry;
-    while ((entry = readdir(dir)) != NULL) {
+    int failure = 0;
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        if (entry == NULL) { failure = errno; break; }
         if (entry->d_name[0] == '.') continue;
         char *end = NULL;
+        errno = 0;
         long value = strtol(entry->d_name, &end, 10);
-        if (end == entry->d_name || *end != '\0' || value < 0) continue;
+        if (errno || end == entry->d_name || *end != '\0' || value < 0 || value > INT_MAX) continue;
         unsigned int fd = (unsigned int)value;
-        if (fd < first || fd > last) continue;
-        /* Never close the directory stream we are reading. */
-        if (fd == dirfd(dir)) continue;
-        if (fd_list_push(out, (int)fd) != 0) {
-            result = -1;
-            break;
-        }
+        if (fd < first || fd > last || (int)fd == dirfd(dir)) continue;
+        if (fd_list_push(out, (int)fd) != 0) { failure = errno; break; }
     }
-    closedir(dir);
-    return result;
+    if (closedir(dir) != 0 && !failure) failure = errno;
+    if (failure) { free(out->items); out->items = NULL; errno = failure; return -1; }
+    return 0;
 }
 
 OC_EXPORT int close_range(unsigned int first, unsigned int last, int flags) {
-    if (first > last && last != OC_UINT_MAX) {
-        /* Empty range is not an error for the real syscall either. */
-        return 0;
+    if (first > last || ((unsigned int)flags & ~(CLOSE_RANGE_CLOEXEC | CLOSE_RANGE_UNSHARE))) {
+        errno = EINVAL;
+        return -1;
     }
-    unsigned int effective_last = (last == OC_UINT_MAX) ? OC_UINT_MAX : last;
-
+    if ((flags & CLOSE_RANGE_UNSHARE) != 0) {
+        errno = ENOTSUP; /* Never pretend the fd table was unshared. */
+        return -1;
+    }
     struct fd_list list;
-    if (collect_fds(first, effective_last, &list) != 0) return -1;
+    if (collect_fds(first, last, &list) != 0) return -1;
 
-    int saved_errno = 0;
+    int failure = 0;
     for (size_t i = 0; i < list.len; i++) {
         int fd = list.items[i];
         if ((flags & CLOSE_RANGE_CLOEXEC) != 0) {
-            if (fcntl(fd, FD_CLOEXEC) == -1) saved_errno = errno;
-        } else {
-            if (close(fd) == -1 && errno != EBADF && errno != EINTR) saved_errno = errno;
+            int old = fcntl(fd, F_GETFD);
+            if (old < 0) {
+                if (errno != EBADF) failure = errno;
+            } else if (fcntl(fd, F_SETFD, old | FD_CLOEXEC) < 0 && errno != EBADF) {
+                failure = errno;
+            }
+        } else if (close(fd) < 0 && errno != EBADF && errno != EINTR) {
+            failure = errno;
         }
     }
     free(list.items);
-
-    if (saved_errno != 0) {
-        errno = saved_errno;
-        return -1;
-    }
+    if (failure) { errno = failure; return -1; }
     return 0;
 }

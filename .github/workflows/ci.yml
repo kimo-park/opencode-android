@@ -47,6 +47,8 @@ jobs:
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKM" --licenses > /dev/null 2>&1 || true
           "$SDKM" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+      - name: Optional shim host regression tests (not Android integration)
+        run: bash scripts/test-shim-host.sh
       - name: Unit tests + compile (NDK shim skipped here — pure C, built via externalNativeBuild when an NDK is present)
         run: ./gradlew --no-daemon -Poc.build.shim=false :app:testDebugUnitTest :app:compileReleaseKotlin
       - name: Upload test report

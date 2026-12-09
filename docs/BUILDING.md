@@ -62,7 +62,7 @@ scripts/android-build.sh debug                     # requires the runtime to be 
 The toolchain helper can exit during license acceptance because it uses `yes` with `pipefail`. If it does, run `~/android-sdk/cmdline-tools/latest/bin/sdkmanager --licenses` and then `~/android-sdk/cmdline-tools/latest/bin/sdkmanager --install 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0'` manually.
 
 To also build the optional `close_range` LD_PRELOAD shim (Termux-style seccomp
-safety net for Android 12–12L; needs NDK r27 + cmake, ~4 GB extra):
+experimental and not verified with Bun on Android 12–12L; needs NDK r27 + cmake, ~4 GB extra). Published .9 did not contain it, and this source defaults to omitting it:
 
 ```bash
 OC_BUILD_SHIM=true scripts/android-local-toolchain.sh ~/android-sdk
@@ -72,8 +72,9 @@ OC_BUILD_SHIM=true scripts/android-build.sh release
 Or drive Gradle directly:
 
 ```bash
-./gradlew -Poc.build.shim=false :app:assembleDebug     # local debug APK, without the optional shim
-./gradlew -Poc.build.shim=false :app:testDebugUnitTest # JVM tests; Android SDK required, no device needed
+./gradlew :app:assembleDebug                        # local debug APK, without the experimental shim
+./gradlew :app:testDebugUnitTest                    # JVM tests; Android SDK required, no device needed
+./gradlew -Poc.build.shim=true :app:externalNativeBuildRelease # optional shim compile only; requires NDK
 ```
 
 `android-build.sh` requires `ANDROID_HOME` and a staged payload. CI does not package APKs; debug APKs have been built locally and published as pre-releases. Gradle release builds are unsigned by default (no release signing config in-repo). Debug keys are machine-specific: builds signed with different keys cannot update each other without uninstalling the old app, which deletes its private data.

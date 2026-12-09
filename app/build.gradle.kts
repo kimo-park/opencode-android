@@ -11,21 +11,21 @@ android {
         applicationId = "ai.opencode.android"
         minSdk = 30 // Android 11+: MANAGE_EXTERNAL_STORAGE flow, modern FGS types, current WebView baseline.
         targetSdk = 35
-        versionCode = 9
-        versionName = "2.4.4-android.9"
+        versionCode = 10
+        versionName = "2.4.4-android.10"
 
         // NOTE: no ndk.abiFilters here — AGP rejects ndk abiFilters when splits.abi is
         // configured (they must agree, and the splits list drives native packaging).
         // Payloads are staged per-ABI by scripts/stage-runtime.sh into jniLibs/<abi>.
     }
 
-    // The seccomp/close_range LD_PRELOAD shim. Optional: pass -Poc.build.shim=false to skip
-    // (e.g. on machines without the NDK — the shim is a safety net for Android 12-12L
-    // Termux-style seccomp profiles, not a hard requirement; RuntimeStager only sets
-    // LD_PRELOAD when libocshim.so is actually present). The shim is pure C (no STL),
+    // The seccomp/close_range LD_PRELOAD shim is experimental and omitted by default,
+    // matching published .9. Explicitly pass -Poc.build.shim=true to build it for testing
+    // (e.g. for Android 12-12L seccomp behavior). ServerController only sets
+    // LD_PRELOAD when libocshim.so is present and the setting is enabled. The shim is pure C (no STL),
     // and ABI filters come from the splits.abi list below, so the cmake block only
     // needs the path.
-    if (providers.gradleProperty("oc.build.shim").orNull != "false") {
+    if (providers.gradleProperty("oc.build.shim").orNull == "true") {
         externalNativeBuild {
             cmake {
                 path = file("src/main/cpp/CMakeLists.txt")
