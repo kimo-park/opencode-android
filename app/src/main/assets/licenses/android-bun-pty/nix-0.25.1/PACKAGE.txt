@@ -1,0 +1,3 @@
+Package: nix
+Version: 0.25.1
+Declared license: MIT

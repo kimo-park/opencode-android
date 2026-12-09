@@ -1,3 +1,6 @@
+import java.io.File
+import java.security.MessageDigest
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -132,6 +135,44 @@ if (providers.gradleProperty("oc.build.allowMissingPayload").orNull != "true") {
             }
         }
     }
+}
+
+// When the experimental Android bun-pty library is staged, fail closed if
+// its collected notices are absent, incomplete, or from a different lockfile.
+// This is a packaging check, not a substitute for a full license audit.
+val verifyPtyNotices = tasks.register("verifyPtyNotices") {
+    doLast {
+        val libraries = listOf("arm64-v8a", "x86_64").map { file("src/main/jniLibs/$it/libocbunpty.so") }
+        if (libraries.none { it.exists() }) return@doLast
+        val notices = file("src/main/assets/licenses/android-bun-pty")
+        val manifest = notices.resolve("MANIFEST.sha256")
+        val lockFile = rootProject.file("third_party/android-bun-pty/rust-pty/Cargo.lock")
+        fun digest(f: File): String = MessageDigest.getInstance("SHA-256").digest(f.readBytes())
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        if (!manifest.isFile || !lockFile.isFile) throw GradleException("Android PTY notices or lockfile missing")
+        // Update this reviewed manifest digest when intentionally regenerating the notices.
+        val expectedManifestSha256 = "7129d43f1ac572ff7188e2c7f6befd63fe375aaa7aa83105b990a4c8e9b6fdf2"
+        if (digest(manifest) != expectedManifestSha256) throw GradleException("Android PTY notice manifest changed")
+        val lockHash = notices.resolve("CARGO-LOCK-SHA256.txt")
+        if (!lockHash.isFile || lockHash.readText().trim() != digest(lockFile)) throw GradleException("Android PTY notices do not match Cargo.lock")
+        val paths = mutableSetOf<String>()
+        manifest.readLines().forEach { line ->
+            val match = Regex("^([0-9a-f]{64})  ([A-Za-z0-9_.+/-]+)$").matchEntire(line)
+                ?: throw GradleException("Invalid Android PTY notice manifest")
+            val path = match.groupValues[2]
+            if (path.startsWith("/") || path.split('/').any { it.isBlank() || it == "." || it == ".." } || !paths.add(path))
+                throw GradleException("Invalid Android PTY notice path")
+            val item = notices.resolve(path)
+            if (!item.isFile || digest(item) != match.groupValues[1]) throw GradleException("Android PTY notice missing or changed: $path")
+        }
+        if (paths.isEmpty() || "CARGO-LOCK-SHA256.txt" !in paths || "README.txt" !in paths)
+            throw GradleException("Incomplete Android PTY notice manifest")
+        val actual = notices.walkTopDown().filter { it.isFile && it != manifest }.map { it.relativeTo(notices).invariantSeparatorsPath }.toSet()
+        if (paths != actual) throw GradleException("Android PTY notice manifest does not match files")
+    }
+}
+tasks.configureEach {
+    if (name == "preBuild" || name.startsWith("assemble")) dependsOn(verifyPtyNotices)
 }
 
 dependencies {

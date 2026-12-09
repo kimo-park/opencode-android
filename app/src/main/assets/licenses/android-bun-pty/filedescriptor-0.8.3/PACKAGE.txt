@@ -1,0 +1,3 @@
+Package: filedescriptor
+Version: 0.8.3
+Declared license: MIT

@@ -1,0 +1,3 @@
+Package: memchr
+Version: 2.7.4
+Declared license: Unlicense OR MIT

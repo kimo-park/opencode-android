@@ -1,0 +1,3 @@
+Package: crossbeam-epoch
+Version: 0.9.18
+Declared license: MIT OR Apache-2.0

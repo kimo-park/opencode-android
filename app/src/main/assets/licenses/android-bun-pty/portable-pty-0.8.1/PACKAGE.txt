@@ -1,0 +1,3 @@
+Package: portable-pty
+Version: 0.8.1
+Declared license: MIT

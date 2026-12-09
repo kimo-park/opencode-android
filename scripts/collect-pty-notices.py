@@ -5,6 +5,7 @@ This gathers upstream license files and metadata; it is not a substitute for a
 full distribution/license audit. Requires the same Rust toolchain as the PTY build.
 Usage: python3 scripts/collect-pty-notices.py OUTPUT_DIR
 """
+import hashlib
 import json
 import re
 import shutil
@@ -66,12 +67,21 @@ def main():
     rust_dest.mkdir(exist_ok=False)
     for name in ("COPYRIGHT", "LICENSE-MIT", "LICENSE-APACHE"):
         shutil.copyfile(rust_licenses / name, rust_dest / name)
+    lock_hash = hashlib.sha256(manifest.with_name("Cargo.lock").read_bytes()).hexdigest()
     (out / "README.txt").write_text(
         "License and copyright files for the Android bun-pty build and its resolved dependencies.\n"
         "Generated from Cargo.lock for both Android targets, plus Rust toolchain notices.\n"
         "Other components of the app have separate licensing and notice requirements.\n",
         encoding="utf-8",
     )
+    (out / "CARGO-LOCK-SHA256.txt").write_text(lock_hash + "\n", encoding="ascii")
+    # Sorted checksums make staging deterministic and allow a build to reject
+    # missing or changed notice files. This is not an overall license audit.
+    checksums = []
+    for file in sorted(p for p in out.rglob("*") if p.is_file()):
+        rel = file.relative_to(out).as_posix()
+        checksums.append(f"{hashlib.sha256(file.read_bytes()).hexdigest()}  {rel}\n")
+    (out / "MANIFEST.sha256").write_text("".join(checksums), encoding="ascii")
     print(f"Collected notices for {len(entries)} packages and the Rust toolchain in {out}")
 
 
