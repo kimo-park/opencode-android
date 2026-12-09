@@ -11,6 +11,41 @@ class FileTransferPolicyTest {
         assertArrayEquals(arrayOf("image/*", "application/pdf"), FileTransferPolicy.mimeTypes(arrayOf(" IMAGE/*,application/pdf ", "image/*")))
     }
 
+    @Test fun saveMimeMustBeConcreteAndFreeOfHeaderParameters() {
+        assertEquals("text/html", FileTransferPolicy.downloadMimeType(" Text/HTML; charset=utf-8"))
+        assertEquals("application/vnd.example+json", FileTransferPolicy.downloadMimeType("application/vnd.example+json"))
+        for (raw in listOf("*/*", "image/*", "text", "text /plain", "text/plain\ninvalid", "text/", "application/" + "x".repeat(150))) {
+            assertNull(raw, FileTransferPolicy.downloadMimeType(raw))
+        }
+        assertNull(FileTransferPolicy.downloadMimeType(null))
+    }
+
+    @Test fun detectsShortOrLongIdentityResponsesWhenLengthIsKnown() {
+        assertTrue(FileTransferPolicy.downloadLengthMatches(5, 5, null))
+        assertFalse(FileTransferPolicy.downloadLengthMatches(5, 4, "identity"))
+        assertFalse(FileTransferPolicy.downloadLengthMatches(5, 6, "IDENTITY"))
+        assertTrue(FileTransferPolicy.downloadLengthMatches(-1, 4, null))
+        assertTrue(FileTransferPolicy.downloadLengthMatches(5, 10, "gzip"))
+        assertThrows(IllegalArgumentException::class.java) { FileTransferPolicy.downloadLengthMatches(5, -1, null) }
+    }
+
+    @Test fun downloadNamesPreserveNamesButRemoveUnsafeCharacters() {
+        val url = "http://127.0.0.1:4096/export"
+        assertEquals("report.pdf", FileTransferPolicy.downloadName("attachment; filename=\"report.pdf\"", url, "fallback"))
+        assertEquals("sales report + café.pdf", FileTransferPolicy.downloadName("attachment; filename*=UTF-8''sales%20report%20+%20caf%C3%A9.pdf", url, "fallback"))
+        assertEquals(".._outside_name.txt", FileTransferPolicy.downloadName("attachment; filename=\"../outside\\name.txt\"", url, "fallback"))
+        assertEquals("bad_name.txt", FileTransferPolicy.downloadName("attachment; filename=\"bad\u202ename.txt\"", url, "fallback"))
+        assertEquals("backup.zip", FileTransferPolicy.downloadName(null, "http://127.0.0.1:4096/a/backup.zip?ignored=1", "fallback"))
+        assertEquals("fallback", FileTransferPolicy.downloadName("attachment; filename=\"..\"", url, "fallback"))
+    }
+
+    @Test fun downloadNameLengthDoesNotSplitSurrogatePairs() {
+        val header = "attachment; filename=\"" + "a".repeat(179) + "😀.txt\""
+        val name = FileTransferPolicy.downloadName(header, "http://127.0.0.1:4096/", "fallback")
+        assertEquals(179, name.length)
+        assertFalse(name.last().isHighSurrogate())
+    }
+
     @Test fun onlyAuthenticatedServerOriginMayReceiveCredentials() {
         assertTrue(FileTransferPolicy.localDownload("http://127.0.0.1:4096/a", 4096))
         assertFalse(FileTransferPolicy.localDownload("https://example.com/a", 4096))

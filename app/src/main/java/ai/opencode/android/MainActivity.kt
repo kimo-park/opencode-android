@@ -1,6 +1,7 @@
 package ai.opencode.android
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -12,6 +13,7 @@ import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
+import android.webkit.MimeTypeMap
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -88,11 +90,11 @@ class MainActivity : AppCompatActivity() {
     private var pendingDownloadUrl: String? = null
 
     private val downloadLauncher =
-        registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val url = pendingDownloadUrl
             pendingDownloadUrl = null
-            val target = uri ?: return@registerForActivityResult
-            if (url == null) return@registerForActivityResult
+            val target = result.data?.data
+            if (result.resultCode != Activity.RESULT_OK || target?.scheme != "content" || url == null) return@registerForActivityResult
             Thread {
                 val saved = runCatching {
                     // Only the effective local server may receive credentials. Never follow redirects.
@@ -109,10 +111,18 @@ class MainActivity : AppCompatActivity() {
                         )
                         conn.connectTimeout = 10_000
                         conn.readTimeout = 120_000
-                        check(conn.responseCode in 200..299) { "Server returned an error" }
-                        val output = contentResolver.openOutputStream(target)
-                            ?: error("Destination could not be opened")
-                        conn.inputStream.use { input -> output.use { input.copyTo(it) } }
+                        // An unsolicited partial response is not a completed export.
+                        check(conn.responseCode == HttpURLConnection.HTTP_OK) { "Server returned an error" }
+                        val expected = conn.contentLengthLong
+                        val encoding = conn.getHeaderField("Content-Encoding")
+                        conn.inputStream.use { input ->
+                            val output = contentResolver.openOutputStream(target)
+                                ?: error("Destination could not be opened")
+                            output.use {
+                                val written = input.copyTo(it)
+                                check(FileTransferPolicy.downloadLengthMatches(expected, written, encoding)) { "Download was incomplete" }
+                            }
+                        }
                     } finally { conn.disconnect() }
                 }.isSuccess
                 runOnUiThread {
@@ -176,7 +186,7 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.oc_background))
             webViewClient = AppWebViewClient()
             webChromeClient = AppWebChromeClient()
-            setDownloadListener { url, _, contentDisposition, _, _ ->
+            setDownloadListener { url, _, contentDisposition, mimeType, _ ->
                 val port = OcServerService.controller(this@MainActivity)?.status()?.port ?: config.port
                 if (!FileTransferPolicy.localDownload(url, port)) {
                     // blob: URLs belong to the WebView and cannot be fetched by URLConnection.
@@ -184,9 +194,16 @@ class MainActivity : AppCompatActivity() {
                 } else if (pendingDownloadUrl != null) {
                     Toast.makeText(this@MainActivity, "Finish the current download first.", Toast.LENGTH_SHORT).show()
                 } else {
-                    val filename = parseDownloadFilename(contentDisposition, url)
+                    val filename = FileTransferPolicy.downloadName(contentDisposition, url, "opencode-export-${System.currentTimeMillis()}")
+                    val suppliedMime = FileTransferPolicy.downloadMimeType(mimeType)
+                    val extension = filename.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
+                    val guessedMime = if (extension.isNotEmpty()) MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) else null
+                    val safeMime = suppliedMime?.takeUnless { it == "application/octet-stream" }
+                        ?: FileTransferPolicy.downloadMimeType(guessedMime) ?: suppliedMime ?: "application/octet-stream"
+                    val picker = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType(safeMime).putExtra(Intent.EXTRA_TITLE, filename)
                     pendingDownloadUrl = url
-                    runCatching { downloadLauncher.launch(filename) }
+                    runCatching { downloadLauncher.launch(picker) }
                         .onFailure { pendingDownloadUrl = null; Toast.makeText(this@MainActivity, "Could not open the save picker.", Toast.LENGTH_LONG).show() }
                 }
             }
@@ -229,16 +246,6 @@ class MainActivity : AppCompatActivity() {
         startServerIfNeeded(force = false)
     }
 
-    private fun parseDownloadFilename(contentDisposition: String?, url: String): String {
-        contentDisposition?.let {
-            val match = Regex("filename\\*?=(?:UTF-8'')?\"?([^\";]+)\"?", RegexOption.IGNORE_CASE)
-                .find(it)
-            val name = match?.groupValues?.get(1)?.trim()
-            if (!name.isNullOrBlank()) return name
-        }
-        return URL(url).path.substringAfterLast('/').takeIf { it.isNotBlank() }
-            ?: "opencode-export-${System.currentTimeMillis()}"
-    }
 
     private fun handleIntent(intent: Intent?) {
         val data = intent?.data ?: return
