@@ -266,21 +266,27 @@ internal class AndroidTools(private val context: Context) : AutoCloseable {
         }
     }
 
-    private fun archive(args: Map<String, Any?>): McpProtocol.Result {
+    private fun archive(args: Map<String, Any?>, hiddenAlreadyApproved: Boolean = false): McpProtocol.Result {
+        val path = args["path"] as String
+        val includeHidden = args["includeHidden"] as? Boolean ?: false
         val root = File(context.filesDir, "home/workspace")
         return try {
-            val result = WorkspaceArchive.create(root, args["path"] as String, args["name"] as? String, args["includeHidden"] as? Boolean ?: false, active = active::get)
-            McpProtocol.Result("Created ${result.file.path}; ${result.file.length()} bytes; ${result.entries} files; ${result.inputBytes} uncompressed bytes. Hidden files excluded unless explicitly requested. Review before sharing: an archive may contain secrets.")
+            if (includeHidden && !hiddenAlreadyApproved) {
+                val message = ArchiveConsentPolicy.hiddenApprovalMessage(path)
+                val approval = AndroidToolForeground.confirm(message, active::get) { McpProtocol.Result("Approved") }
+                if (approval.error) return approval
+                if (!active.get()) return McpProtocol.Result("Android tools are stopped.", true)
+            }
+            val result = WorkspaceArchive.create(root, path, args["name"] as? String, includeHidden, active = active::get)
+            McpProtocol.Result("Created ${result.file.path}; ${result.file.length()} bytes; ${result.entries} files; ${result.inputBytes} uncompressed bytes. Hidden files excluded unless explicitly approved. Review before sharing: an archive may contain secrets.")
         } catch (e: IllegalArgumentException) { McpProtocol.Result("Archive failed: ${e.message ?: "invalid input"}", true) }
         catch (_: Exception) { McpProtocol.Result("Archive failed or was cancelled; no completed archive was created.", true) }
     }
 
     private fun backupProject(args: Map<String, Any?>): McpProtocol.Result {
         val path = args["path"] as String
-        if (path.isBlank() || path.length > 500 || path.any { it.isISOControl() } || File(path).isAbsolute ||
-            File(path).toPath().any { it.toString() == ".." }) {
-            return McpProtocol.Result("Use a workspace-relative project path (up to 500 characters) without control characters or ..", true)
-        }
+        try { ArchiveConsentPolicy.validatePath(path) }
+        catch (e: IllegalArgumentException) { return McpProtocol.Result(e.message ?: "Invalid project path", true) }
         val includeHidden = args["includeHidden"] as? Boolean ?: false
         val hidden = if (includeHidden) "Hidden files and Git history are INCLUDED; they may contain secrets."
             else "Hidden files, including Git history, are EXCLUDED."
@@ -293,7 +299,8 @@ internal class AndroidTools(private val context: Context) : AutoCloseable {
         ) { McpProtocol.Result("Approved") }
         if (approval.error) return approval
         if (!active.get()) return McpProtocol.Result("Android tools are stopped.", true)
-        val result = archive(args)
+        // The backup dialog above already covered the requested hidden-file scope.
+        val result = archive(args, hiddenAlreadyApproved = true)
         if (result.error) return result
         return McpProtocol.Result(result.text + " This is a project-file archive, not a backup of app sessions, providers or settings. Restore has not been verified.")
     }

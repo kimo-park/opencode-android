@@ -46,9 +46,9 @@ internal object McpProtocol {
         Tool("android_share_file", "Ask to share a file from the default workspace (up to 64 MiB) using Android's chooser; requires foreground approval.", mapOf(
             "path" to text("File path inside the default workspace, absolute or relative"),
         ), listOf("path")),
-        Tool("android_archive", "Create a bounded ZIP in default-workspace exports. Hidden files are excluded by default; do not archive secrets without informed consent.", mapOf(
+        Tool("android_archive", "Create a bounded ZIP in default-workspace exports. Hidden files are excluded by default and require native foreground approval if included; review files for secrets.", mapOf(
             "path" to text("Workspace-relative file or folder path"), "name" to text("Optional simple archive name"),
-            "includeHidden" to mapOf("type" to "boolean", "description" to "Include hidden files only when explicitly requested"),
+            "includeHidden" to mapOf("type" to "boolean", "description" to "Include hidden files only with native foreground user approval"),
         ), listOf("path")),
         Tool("android_backup_project", "With foreground approval, create a bounded project ZIP in workspace exports. This does not back up app sessions, providers or settings.", mapOf(
             "path" to text("Workspace-relative project file or folder"),
