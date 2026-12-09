@@ -14,7 +14,6 @@ import java.util.zip.ZipFile
 
 /** Operations are limited to the default workspace and never replace existing output. */
 internal object WorkspaceFiles {
-    private const val MAX_ENTRIES = 10_000
     private const val MAX_BYTES = 200L * 1024 * 1024
     data class ExtractResult(val directory: File, val files: Int, val bytes: Long)
     private val extracting = AtomicBoolean(false)
@@ -74,7 +73,7 @@ internal object WorkspaceFiles {
         }
         // Validate the central directory too; a four-byte signature alone is not a ZIP.
         val directory = ZipFile(archive).use { zip ->
-            require(zip.size() <= MAX_ENTRIES) { "Too many ZIP entries" }
+            require(zip.size() <= WorkspaceZipPaths.MAX_ENTRIES) { "Too many ZIP entries" }
             zip.entries().asSequence().map { Triple(it.name, it.size, it.crc) }.toList()
         }
         val exports = exports(root)
@@ -87,13 +86,11 @@ internal object WorkspaceFiles {
                     while (true) {
                         check(active()) { "Extraction cancelled" }
                         val entry = zip.nextEntry ?: break
-                        entries++; require(entries <= MAX_ENTRIES && entries <= directory.size) { "ZIP directory mismatch" }
+                        entries++; require(entries <= WorkspaceZipPaths.MAX_ENTRIES && entries <= directory.size) { "ZIP directory mismatch" }
                         val expected = directory[entries - 1]
                         val name = entry.name
                         require(name == expected.first) { "ZIP directory mismatch" }
-                        require(name.isNotBlank() && name.length <= 1024 && !name.contains('\u0000') && !name.contains('\\') && !name.startsWith('/')) { "Invalid ZIP path" }
-                        val parts = name.trimEnd('/').split('/')
-                        require(parts.isNotEmpty() && parts.size <= 64 && parts.none { it.isBlank() || it == "." || it == ".." || it.length > 255 }) { "Invalid ZIP path" }
+                        val parts = WorkspaceZipPaths.parts(name)
                         val destination = temp.resolve(parts.joinToString("/")).normalize()
                         require(destination.startsWith(temp) && destination != temp) { "Invalid ZIP path" }
                         if (entry.isDirectory) {

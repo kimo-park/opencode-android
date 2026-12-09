@@ -62,10 +62,12 @@ internal object WorkspaceArchive {
                     check(active()) { "Archive cancelled" }
                     require(!Files.isSymbolicLink(path) && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) { "Only regular files are supported" }
                     count++
-                    require(count <= limits.entries) { "Archive exceeds entry limit" }
+                    require(count <= limits.entries && count <= WorkspaceZipPaths.MAX_ENTRIES) { "Archive exceeds entry limit" }
                     val rel = if (Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) target.relativize(path).toString() else path.fileName.toString()
-                    require(rel.isNotBlank() && rel.split(File.separatorChar).none { it == ".." }) { "Invalid archive path" }
-                    zip.putNextEntry(ZipEntry(rel.replace(File.separatorChar, '/')))
+                    val zipName = rel.replace(File.separatorChar, '/')
+                    // A backup must not silently create paths our own extractor rejects.
+                    WorkspaceZipPaths.parts(zipName)
+                    zip.putNextEntry(ZipEntry(zipName))
                     Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { input ->
                         val buffer = ByteArray(32 * 1024)
                         while (true) {
