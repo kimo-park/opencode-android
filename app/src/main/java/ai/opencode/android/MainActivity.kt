@@ -122,17 +122,19 @@ class MainActivity : AppCompatActivity() {
     // ---- Runtime permissions (microphone for voice input in the UI) ------------------
 
     private var pendingPermissionGrant: PermissionRequest? = null
+    private var audioPermissionInFlight = false
 
     private val audioPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             val request = pendingPermissionGrant
             pendingPermissionGrant = null
+            audioPermissionInFlight = false
             if (request == null) return@registerForActivityResult
-            if (!granted) {
+            if (!granted || !trustedPermissionRequest(request)) {
                 request.deny()
                 return@registerForActivityResult
             }
-            val audio = request.resources.filter { it.toString().contains("AUDIO") }.toTypedArray()
+            val audio = request.resources.filter { it == PermissionRequest.RESOURCE_AUDIO_CAPTURE }.toTypedArray()
             if (audio.isEmpty()) request.deny() else request.grant(audio)
         }
 
@@ -181,7 +183,7 @@ class MainActivity : AppCompatActivity() {
                         .onFailure { pendingDownloadUrl = null; Toast.makeText(this@MainActivity, "Could not open the save picker.", Toast.LENGTH_LONG).show() }
                 }
             }
-            addJavascriptInterface(OcPlatformBridge(this@MainActivity), "AndroidBridge")
+            addJavascriptInterface(bridge, "AndroidBridge")
             OcPlatformBridge.registerWebView(this)
         }
         binding.webRoot.addView(webView)
@@ -328,6 +330,12 @@ class MainActivity : AppCompatActivity() {
 
     // ---- WebView clients -------------------------------------------------------------
 
+    private fun trustedPermissionRequest(request: PermissionRequest): Boolean {
+        if (!serverUp || isFinishing || isDestroyed) return false
+        val port = OcServerService.controller(this)?.status()?.port ?: config.port
+        return FileTransferPolicy.trustedPermission(request.origin.toString(), webView.url, port)
+    }
+
     private inner class AppWebViewClient : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = request.url
@@ -383,25 +391,35 @@ class MainActivity : AppCompatActivity() {
         }
 
         override fun onPermissionRequest(request: PermissionRequest) {
+            if (!trustedPermissionRequest(request) || pendingPermissionGrant != null || audioPermissionInFlight) {
+                request.deny()
+                return
+            }
             val wanted = request.resources.map { it.toString() }
-            val needsAudio = wanted.any { it.contains("AUDIO") }
+            val needsAudio = wanted.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
             val hasAudio = ContextCompat.checkSelfPermission(
                 this@MainActivity,
                 android.Manifest.permission.RECORD_AUDIO,
             ) == PackageManager.PERMISSION_GRANTED
             if (needsAudio && !hasAudio) {
                 pendingPermissionGrant = request
-                audioPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                audioPermissionInFlight = true
+                runCatching { audioPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO) }
+                    .onFailure { pendingPermissionGrant = null; audioPermissionInFlight = false; request.deny() }
                 return
             }
             // Grant the intersection of what the page wants and what we hold.
             val grantable = wanted.filter { resource ->
-                resource.contains("AUDIO") && hasAudio ||
-                    resource.contains("MIDI") ||
-                    resource.contains("SYNCHRONIZED_MEDIA")
+                resource == PermissionRequest.RESOURCE_AUDIO_CAPTURE && hasAudio ||
+                    resource == PermissionRequest.RESOURCE_MIDI_SYSEX ||
+                    resource == "android.webkit.resource.SYNCHRONIZED_MEDIA"
             }
             // Camera/video capture is not offered by this app (no CAMERA permission).
             if (grantable.isEmpty()) request.deny() else request.grant(grantable.toTypedArray())
+        }
+
+        override fun onPermissionRequestCanceled(request: PermissionRequest) {
+            if (pendingPermissionGrant === request) pendingPermissionGrant = null
         }
 
         override fun onConsoleMessage(msg: ConsoleMessage): Boolean {
@@ -458,6 +476,8 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         filePathCallback?.onReceiveValue(null)
         filePathCallback = null
+        pendingPermissionGrant?.deny()
+        pendingPermissionGrant = null
         OcPlatformBridge.unregisterWebView(webView)
         OcPlatformBridge.detach(this)
         binding.webRoot.removeView(webView)

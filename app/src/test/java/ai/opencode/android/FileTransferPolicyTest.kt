@@ -39,4 +39,14 @@ class FileTransferPolicyTest {
             org.junit.Assert.assertFalse(bad, FileTransferPolicy.trustedUiOrigin(bad, 4096))
         }
     }
+    @Test fun permissionRequiresTrustedOriginAndVisiblePage() {
+        val trusted = "http://127.0.0.1:4096/"
+        assertTrue(FileTransferPolicy.trustedPermission(trusted, trusted + "#/session", 4096))
+        assertFalse(FileTransferPolicy.trustedPermission("https://example.com", trusted, 4096))
+        assertFalse(FileTransferPolicy.trustedPermission(trusted, "https://example.com", 4096))
+        assertFalse(FileTransferPolicy.trustedPermission(trusted, null, 4096))
+        assertFalse(FileTransferPolicy.trustedPermission("http://127.0.0.1:4097/", trusted, 4096))
+        assertFalse(FileTransferPolicy.trustedPermission(trusted, trusted, 4097))
+    }
+
 }

@@ -19,7 +19,7 @@ import ai.opencode.android.server.OcServerService
 import ai.opencode.android.server.ServerConfig
 import org.json.JSONObject
 import java.lang.ref.WeakReference
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -41,7 +41,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 class OcPlatformBridge(private val context: Context) {
 
     private val config get() = ServerConfig.get(context)
-    private val pendingPickups = ConcurrentHashMap<String, String>()
+    private val pendingPickup = AtomicReference<String?>(null)
 
     // ---- Synchronous info/control ---------------------------------------------------
 
@@ -123,7 +123,10 @@ class OcPlatformBridge(private val context: Context) {
             deliver(callbackId, JSONObject().put("ok", false).put("error", "no activity attached"))
             return
         }
-        pendingPickups[callbackId] = callbackId
+        if (!pendingPickup.compareAndSet(null, callbackId)) {
+            deliver(callbackId, JSONObject().put("ok", false).put("error", "picker already open"))
+            return
+        }
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
             addFlags(
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or
@@ -135,8 +138,9 @@ class OcPlatformBridge(private val context: Context) {
         activity.runOnUiThread {
             runCatching { activity.startActivityForResult(intent, PICK_REQUEST) }
                 .onFailure {
-                    pendingPickups.remove(callbackId)
-                    deliver(callbackId, JSONObject().put("ok", false).put("error", it.message))
+                    if (pendingPickup.compareAndSet(callbackId, null)) {
+                        deliver(callbackId, JSONObject().put("ok", false).put("error", "could not open picker"))
+                    }
                 }
         }
     }
@@ -144,8 +148,7 @@ class OcPlatformBridge(private val context: Context) {
     /** Called by the host activity's onActivityResult when the SAF picker returns. */
     fun onDirectoryPicked(treeUri: Uri?) {
         // The pending callback id is the single outstanding pick (one picker at a time).
-        val id = pendingPickups.keys.firstOrNull() ?: return
-        pendingPickups.remove(id)
+        val id = pendingPickup.getAndSet(null) ?: return
         val json = if (treeUri != null) {
             JSONObject()
                 .put("ok", true)
