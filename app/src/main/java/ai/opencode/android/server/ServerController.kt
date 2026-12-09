@@ -3,6 +3,7 @@ package ai.opencode.android.server
 import android.content.Context
 import ai.opencode.android.util.Logs
 import ai.opencode.android.util.LogRedactor
+import ai.opencode.android.util.BoundedLogLines
 import ai.opencode.android.tools.AndroidToolsEndpoint
 import java.io.File
 import java.net.HttpURLConnection
@@ -469,10 +470,10 @@ class ServerController(
     }.getOrDefault(false)
 
     private fun pumpOutput(proc: Process) = runCatching {
-        proc.inputStream.bufferedReader().forEachLine { line ->
-            val trimmed = line.trimEnd()
-            if (trimmed.isNotEmpty()) {
-                appendLog(trimmed)
+        proc.inputStream.bufferedReader().use { reader ->
+            BoundedLogLines.read(reader) { line ->
+                val trimmed = line.trimEnd()
+                if (trimmed.isNotEmpty()) appendLog(trimmed)
             }
         }
         val code = runCatching { proc.waitFor() }.getOrNull()
