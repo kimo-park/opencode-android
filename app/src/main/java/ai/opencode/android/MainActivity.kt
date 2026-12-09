@@ -58,9 +58,11 @@ class MainActivity : AppCompatActivity() {
     // ---- File chooser (attachments: images, video, audio, any file) ----------------
 
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var filePickerState = FilePickerState()
 
     private val fileChooser =
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            filePickerState.complete()
             val callback = filePathCallback
             filePathCallback = null
             if (callback == null) return@registerForActivityResult
@@ -142,6 +144,11 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         config = ServerConfig.get(this)
+        // The callback belongs to the old WebView and cannot survive recreation.
+        // Keep the picker busy until its outstanding result is consumed, so that
+        // that result cannot be delivered to an unrelated new file request.
+        filePickerState = FilePickerState(savedInstanceState?.getBoolean("file_picker_in_flight") == true)
+        pendingDownloadUrl = savedInstanceState?.getString("pending_download_url")
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
@@ -374,8 +381,11 @@ class MainActivity : AppCompatActivity() {
             callback: ValueCallback<Array<Uri>>,
             fileChooserParams: FileChooserParams,
         ): Boolean {
-            val previous = filePathCallback
-            if (previous != null) previous.onReceiveValue(null)
+            val port = OcServerService.controller(this@MainActivity)?.status()?.port ?: config.port
+            if (!serverUp || view !== webView || !FileTransferPolicy.trustedUiOrigin(view.url.orEmpty(), port) || !filePickerState.begin()) {
+                callback.onReceiveValue(null)
+                return true
+            }
             filePathCallback = callback
             val accepted = FileTransferPolicy.mimeTypes(fileChooserParams.acceptTypes)
             return runCatching {
@@ -385,6 +395,7 @@ class MainActivity : AppCompatActivity() {
                 if (!ok) {
                     callback.onReceiveValue(null)
                     filePathCallback = null
+                    filePickerState.complete()
                     Toast.makeText(this@MainActivity, "Could not open the file picker.", Toast.LENGTH_LONG).show()
                 }
             }.let { true } // callback was handled even if Android could not launch the picker
@@ -471,6 +482,13 @@ class MainActivity : AppCompatActivity() {
         AndroidToolForeground.resumed(this)
         webView.onResume()
         if (serverUp && webView.url == null) loadUi()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("file_picker_in_flight", filePickerState.inFlight)
+        // This is an app-private saved state, not a URL exposed to an external app.
+        pendingDownloadUrl?.let { outState.putString("pending_download_url", it) }
+        super.onSaveInstanceState(outState)
     }
 
     override fun onDestroy() {

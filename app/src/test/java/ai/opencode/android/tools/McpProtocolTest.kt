@@ -22,9 +22,9 @@ class McpProtocolTest {
         assertEquals("2025-11-25", result(unknown)["protocolVersion"])
     }
 
-    @Test fun catalogContainsTwelveNamedToolsAndCompleteSchemas() {
+    @Test fun catalogContainsThirteenNamedToolsAndCompleteSchemas() {
         val tools = result(McpProtocol.handle(request("tools/list"), noCall))["tools"] as List<*>
-        assertEquals(12, tools.size)
+        assertEquals(13, tools.size)
         assertEquals(McpProtocol.tools.map { it.name }.toSet(), tools.map { (it as Map<*, *>)["name"] }.toSet())
         tools.forEach {
             val schema = (it as Map<*, *>)["inputSchema"] as Map<*, *>
@@ -76,6 +76,16 @@ class McpProtocolTest {
         assertEquals(-32602, error(bad)["code"])
         val good = McpProtocol.handle(request("tools/call", mapOf("name" to "android_archive", "arguments" to mapOf("path" to ".", "includeHidden" to true)))) { n, args ->
             assertEquals("android_archive", n); assertEquals(true, args["includeHidden"]); McpProtocol.Result("ok")
+        }
+        assertEquals(false, result(good)["isError"])
+    }
+    @Test fun backupProjectRequiresAPathAndExplicitBooleanForHiddenFiles() {
+        val missing = McpProtocol.handle(request("tools/call", mapOf("name" to "android_backup_project")), noCall)
+        assertEquals(-32602, error(missing)["code"])
+        val bad = McpProtocol.handle(request("tools/call", mapOf("name" to "android_backup_project", "arguments" to mapOf("path" to "project", "includeHidden" to "yes"))), noCall)
+        assertEquals(-32602, error(bad)["code"])
+        val good = McpProtocol.handle(request("tools/call", mapOf("name" to "android_backup_project", "arguments" to mapOf("path" to "project", "includeHidden" to false)))) { n, args ->
+            assertEquals("android_backup_project", n); assertEquals(false, args["includeHidden"]); McpProtocol.Result("ok")
         }
         assertEquals(false, result(good)["isError"])
     }

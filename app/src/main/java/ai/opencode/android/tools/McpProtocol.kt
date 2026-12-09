@@ -50,6 +50,11 @@ internal object McpProtocol {
             "path" to text("Workspace-relative file or folder path"), "name" to text("Optional simple archive name"),
             "includeHidden" to mapOf("type" to "boolean", "description" to "Include hidden files only when explicitly requested"),
         ), listOf("path")),
+        Tool("android_backup_project", "With foreground approval, create a bounded project ZIP in workspace exports. This does not back up app sessions, providers or settings.", mapOf(
+            "path" to text("Workspace-relative project file or folder"),
+            "name" to text("Optional simple archive name"),
+            "includeHidden" to mapOf("type" to "boolean", "description" to "Include hidden files and Git history only with informed user approval; they may contain secrets"),
+        ), listOf("path")),
         Tool("android_save_downloads", "Ask permission to copy a file from the default workspace into Downloads/OpenCode.", mapOf(
             "path" to text("Path of the workspace file to save, up to 64 MiB"),
         ), listOf("path")),

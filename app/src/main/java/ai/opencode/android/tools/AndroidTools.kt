@@ -53,6 +53,7 @@ internal class AndroidTools(private val context: Context) : AutoCloseable {
         "android_share" -> share(args)
         "android_share_file" -> shareFile(args)
         "android_archive" -> archive(args)
+        "android_backup_project" -> backupProject(args)
         "android_save_downloads" -> saveDownloads(args)
         "android_export_diagnostics" -> exportDiagnostics()
         "android_capabilities" -> capabilities()
@@ -231,11 +232,14 @@ internal class AndroidTools(private val context: Context) : AutoCloseable {
         return McpProtocol.Result(listOf(
             "Execution environment: standalone Android app, ABI ${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}",
             "Bun runtime: ${present("libocbun.so")}", "Search (ripgrep): ${present("libocrg.so")}",
-            "Persistent terminal helper: ${present("libocpty.so")}", "Bundled Git: ${present("libocgit.so")}; current build does not support HTTPS remotes",
-            "Default shell: /system/bin/sh; available: ${File("/system/bin/sh").isFile}; Bash is not bundled unless separately verified",
+            "Persistent terminal helper: ${present("libocpty.so")}",
+            "Android ephemeral PTY library: ${present("libocbunpty.so")}; separate from the persistent terminal helper",
+            "Bundled Git: ${present("libocgit.so")}; current build does not support HTTPS remotes",
+            "Default shell: /system/bin/sh; file present: ${File("/system/bin/sh").isFile}; execution not checked. Bash is not bundled unless separately verified.",
             "Python, FFmpeg and arbitrary package installation: not bundled/verified; downloaded binaries may not execute on Android.",
-            "Native Android tools: archive, extract ZIP, resize image, share, save Downloads, diagnostics, notifications and device info; platform behavior needs phone testing.",
-            "No Termux or remote execution backend configured by this tool. Model/vision capability is not checked.",
+            "Native Android tools: archive, extract ZIP, resize image, share, save Downloads, diagnostics, notifications and device info; behavior needs phone testing.",
+            "Workspace file operations are not a security boundary against another same-app process changing paths concurrently. Avoid untrusted or concurrently changing files.",
+            "No Termux or remote execution backend is configured by this tool. Model/vision capability is not checked.",
             "Default workspace: ${root.absolutePath}; available storage: ${context.filesDir.usableSpace} bytes.",
             "File presence is not proof of execution; check availability and user approval before use."
         ).joinToString("\n"))
@@ -269,6 +273,29 @@ internal class AndroidTools(private val context: Context) : AutoCloseable {
             McpProtocol.Result("Created ${result.file.path}; ${result.file.length()} bytes; ${result.entries} files; ${result.inputBytes} uncompressed bytes. Hidden files excluded unless explicitly requested. Review before sharing: an archive may contain secrets.")
         } catch (e: IllegalArgumentException) { McpProtocol.Result("Archive failed: ${e.message ?: "invalid input"}", true) }
         catch (_: Exception) { McpProtocol.Result("Archive failed or was cancelled; no completed archive was created.", true) }
+    }
+
+    private fun backupProject(args: Map<String, Any?>): McpProtocol.Result {
+        val path = args["path"] as String
+        if (path.isBlank() || path.length > 500 || path.any { it.isISOControl() } || File(path).isAbsolute ||
+            File(path).toPath().any { it.toString() == ".." }) {
+            return McpProtocol.Result("Use a workspace-relative project path (up to 500 characters) without control characters or ..", true)
+        }
+        val includeHidden = args["includeHidden"] as? Boolean ?: false
+        val hidden = if (includeHidden) "Hidden files and Git history are INCLUDED; they may contain secrets."
+            else "Hidden files, including Git history, are EXCLUDED."
+        val preview = path.take(500) + if (path.length > 500) "…" else ""
+        val approval = AndroidToolForeground.confirm(
+            "Create a project ZIP from this workspace path?\n\n$preview\n\n$hidden " +
+                "Other included files can also contain secrets. Empty directories and workspace exports are excluded. " +
+                "App sessions, providers and settings are not backed up. " +
+                "The ZIP is created in workspace exports; saving or sharing it requires another request.", active::get,
+        ) { McpProtocol.Result("Approved") }
+        if (approval.error) return approval
+        if (!active.get()) return McpProtocol.Result("Android tools are stopped.", true)
+        val result = archive(args)
+        if (result.error) return result
+        return McpProtocol.Result(result.text + " This is a project-file archive, not a backup of app sessions, providers or settings. Restore has not been verified.")
     }
 
     private fun notifySavedFile(uri: Uri, mime: String): String {
