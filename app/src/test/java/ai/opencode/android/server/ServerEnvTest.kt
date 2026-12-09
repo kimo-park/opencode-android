@@ -92,6 +92,18 @@ class ServerEnvTest {
     }
 
     @Test
+    fun androidPtyLibraryIsOptionalAndSeparateFromPersistentHelper() {
+        val withoutLibrary = ServerEnv.build(input).environment
+        assertFalse(withoutLibrary.containsKey("BUN_PTY_LIB"))
+        val env = ServerEnv.build(input.copy(
+            ptyBinPath = "/native/libocpty.so",
+            bunPtyLibPath = "/native/libocbunpty.so",
+        )).environment
+        assertEquals("/native/libocpty.so", env["OPENCODE_PTY_BIN"])
+        assertEquals("/native/libocbunpty.so", env["BUN_PTY_LIB"])
+    }
+
+    @Test
     fun shimOnlyWhenEnabled() {
         val withoutShim = ServerEnv.build(input).environment
         assertFalse(withoutShim.containsKey("LD_PRELOAD"))

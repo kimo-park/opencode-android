@@ -29,6 +29,9 @@ object ServerEnv {
         val hostname: String = "127.0.0.1",
         val port: Int = 4096,
         val ptyBinPath: String? = null,
+        // Optional Android-native bun-pty FFI library for ephemeral PTYs. This is
+        // separate from the persistent terminal helper in ptyBinPath.
+        val bunPtyLibPath: String? = null,
         val rgPath: String? = null,
         val gitPath: String? = null,
         val shellPath: String = "/system/bin/sh",
@@ -84,6 +87,7 @@ object ServerEnv {
             put("TERM", "xterm-256color")
             put("PATH", pathDirs.joinToString(":"))
             input.ptyBinPath?.let { put("OPENCODE_PTY_BIN", it) }
+            input.bunPtyLibPath?.let { put("BUN_PTY_LIB", it) }
             input.rgPath?.let { put("OPENCODE_RG_PATH", it) }
             input.gitPath?.let { put("OPENCODE_GIT_PATH", it) }
             input.shimPath?.let { put("LD_PRELOAD", it) }

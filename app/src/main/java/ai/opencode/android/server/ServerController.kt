@@ -358,6 +358,9 @@ class ServerController(
                 password = config.password,
                 port = currentPort,
                 ptyBinPath = stagedExec(nativeLibDir, "libocpty.so").takeIf { it != null },
+                // Only an explicitly packaged Android-native FFI library is selected.
+                // Without it, preserve the existing runtime behavior.
+                bunPtyLibPath = stagedExec(nativeLibDir, "libocbunpty.so"),
                 rgPath = stagedExec(nativeLibDir, "libocrg.so").takeIf { it != null },
                 gitPath = gitPath,
                 shimPath = stagedExec(nativeLibDir, "libocshim.so").takeIf { config.shimEnabled && it != null },
