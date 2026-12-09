@@ -97,6 +97,11 @@ internal object WorkspaceFiles {
                         val destination = temp.resolve(parts.joinToString("/")).normalize()
                         require(destination.startsWith(temp) && destination != temp) { "Invalid ZIP path" }
                         if (entry.isDirectory) {
+                            // ZipInputStream.closeEntry() drains unread bytes. Reject directory
+                            // entries with data instead of decompressing them outside the byte
+                            // limit and cancellation loop. Check both the central directory and
+                            // the actual stream, since archive metadata can be forged.
+                            require(expected.second == 0L && zip.read() == -1) { "ZIP directory contains data" }
                             Files.createDirectories(destination)
                         } else {
                             Files.createDirectories(destination.parent)

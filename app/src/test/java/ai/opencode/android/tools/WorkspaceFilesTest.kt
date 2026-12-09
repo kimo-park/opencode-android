@@ -22,6 +22,39 @@ class WorkspaceFilesTest {
             val again = WorkspaceFiles.extract(root, "site.zip"); assertNotEquals(result.directory, again.directory)
         } finally { root.deleteRecursively() }
     }
+    @Test fun acceptsEmptyDirectoryEntries() {
+        val root = Files.createTempDirectory("unpack").toFile()
+        try {
+            zip(root, "sub/" to "", "sub/file.txt" to "hello")
+            val result = WorkspaceFiles.extract(root, "site.zip")
+            assertEquals("hello", result.directory.resolve("sub/file.txt").readText())
+            assertEquals(1, result.files)
+        } finally { root.deleteRecursively() }
+    }
+    @Test fun rejectsDirectoryEntriesContainingDataAndRemovesPartialOutput() {
+        val root = Files.createTempDirectory("unpack").toFile()
+        try {
+            zip(root, "good.txt" to "kept only on success", "sub/" to "hidden data")
+            val error = assertThrows(IllegalArgumentException::class.java) { WorkspaceFiles.extract(root, "site.zip") }
+            assertEquals("ZIP directory contains data", error.message)
+            assertTrue(root.resolve("exports").listFiles()!!.isEmpty())
+        } finally { root.deleteRecursively() }
+    }
+    @Test fun rejectsDirectoryDataEvenWhenCentralDirectoryClaimsEmpty() {
+        val root = Files.createTempDirectory("unpack").toFile()
+        try {
+            val archive = zip(root, "sub/" to "hidden data")
+            val bytes = archive.readBytes()
+            val signature = byteArrayOf(0x50, 0x4b, 0x01, 0x02)
+            val central = (0..bytes.size - signature.size).first { i -> signature.indices.all { bytes[i + it] == signature[it] } }
+            // Central-directory uncompressed size is at offset 24 (little endian).
+            for (i in 0..3) bytes[central + 24 + i] = 0
+            archive.writeBytes(bytes)
+            val error = assertThrows(IllegalArgumentException::class.java) { WorkspaceFiles.extract(root, "site.zip") }
+            assertEquals("ZIP directory contains data", error.message)
+            assertTrue(root.resolve("exports").listFiles()!!.isEmpty())
+        } finally { root.deleteRecursively() }
+    }
     @Test fun rejectsTraversalAndCleansItsOwnTemporaryFiles() {
         val root = Files.createTempDirectory("unpack").toFile()
         try {
