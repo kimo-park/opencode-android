@@ -1,9 +1,5 @@
-# Android .8 non-debuggable transition
+# OpenCode Android .8 — Non-debuggable build
 
-This is a transition build of the independent Android port, not an official release from the upstream OpenCode organization. It uses the Android release variant with `debuggable=false` and the same application ID and signing certificate as .3–.7. A certificate's historic key alias does not determine whether an APK is debuggable; the build variant and manifest determine that.
+OpenCode Android .8 is the first non-debuggable build of the app. It retains the existing runtime and the file-sharing and picker improvements from .7.
 
-The first non-debuggable build deliberately leaves code and resource shrinking off to reduce the number of behavioral changes versus .7. It reuses the .7 runtime assets and the same managed-runtime directory; no older runtime, home, workspace, session or provider configuration should be removed by the upgrade. This is not proof against every possible failure, and not a security audit or guarantee of production readiness.
-
-Verify package ID, version code, signing certificate, non-debuggable manifest, bundled ABI payloads and host tests. On a real device, back up projects and settings first, then install over .7 without uninstalling; verify user data, app startup, server, provider connectivity, sessions, attachments, file sharing, approvals, terminal and restart. If the upgrade fails, don't uninstall or clear app data to force it. Android ordinarily prevents installing the older .7 over .8 without special handling, so test cautiously.
-
-Build signing uses the same existing private key supplied via `OC_ANDROID_KEYSTORE`, `OC_ANDROID_KEYSTORE_PASSWORD`, `OC_ANDROID_KEY_ALIAS`, and `OC_ANDROID_KEY_PASSWORD`. Never commit signing files or passwords. Validate the APK certificate before distributing it. An unsigned or differently signed build does not provide a normal in-place update path. `useLegacyPackaging=true` remains essential for the executable runtime libraries.
+The app ID and signing key remain the same as .3–.7, allowing an in-place update. Back up important data first and install without uninstalling.
