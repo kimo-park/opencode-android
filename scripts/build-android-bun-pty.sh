@@ -15,6 +15,14 @@ export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android30-c
 export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$bin/x86_64-linux-android30-clang"
 export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
 export CC_x86_64_linux_android="$CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER"
+# Cargo gives global RUSTFLAGS precedence over target-specific flags. Refuse to
+# silently omit the Android flexible-page-size link options when those are set.
+[[ -z "${RUSTFLAGS:-}" && -z "${CARGO_ENCODED_RUSTFLAGS:-}" ]] || { echo 'Unset global RUSTFLAGS/CARGO_ENCODED_RUSTFLAGS before building.' >&2; exit 1; }
+page_flags='-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384'
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="${CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS:+$CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS }$page_flags"
+export CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="${CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS:+$CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS }$page_flags"
+export CFLAGS_aarch64_linux_android="${CFLAGS_aarch64_linux_android:-} -D__BIONIC_NO_PAGE_SIZE_MACRO"
+export CFLAGS_x86_64_linux_android="${CFLAGS_x86_64_linux_android:-} -D__BIONIC_NO_PAGE_SIZE_MACRO"
 for target in aarch64-linux-android x86_64-linux-android; do
     cargo build --manifest-path "$source_dir/Cargo.toml" --locked --release --target "$target"
 done
@@ -28,6 +36,8 @@ for spec in "$arm:AArch64" "$x64:Advanced Micro Devices X86-64"; do
         echo 'Refusing a library linked to desktop Linux.' >&2; exit 1
     fi
 done
+python3 "$root/scripts/check-elf-pages.py" --machine arm64 --require-relro "$arm"
+python3 "$root/scripts/check-elf-pages.py" --machine x86_64 --require-relro "$x64"
 jni="$root/app/src/main/jniLibs"
 for spec in "arm64-v8a:$arm" "x86_64:$x64"; do
     abi="${spec%%:*}"; lib="${spec#*:}"; out="$jni/$abi/libocbunpty.so"

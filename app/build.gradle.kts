@@ -1,5 +1,7 @@
 import java.io.File
 import java.security.MessageDigest
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 plugins {
     alias(libs.plugins.android.application)
@@ -171,8 +173,69 @@ val verifyPtyNotices = tasks.register("verifyPtyNotices") {
         if (paths != actual) throw GradleException("Android PTY notice manifest does not match files")
     }
 }
+// A PTY binary can be manually staged without running the build script. Fail
+// closed for old 4 KiB-aligned PTY libraries; this checks ELF headers only and
+// is not a substitute for device tests or checks of the other native binaries.
+val verifyPtyElfPages = tasks.register("verifyPtyElfPages") {
+    doLast {
+        val page = 16384L
+        val artifacts = listOf("arm64-v8a" to 183, "x86_64" to 62)
+        for ((abi, machine) in artifacts) {
+            val library = file("src/main/jniLibs/$abi/libocbunpty.so")
+            if (!library.exists()) continue
+            fun fail(reason: String): Nothing = throw GradleException("Invalid PTY ELF for $abi: $reason")
+            if (!library.isFile || library.length() !in 64..(8L * 1024 * 1024)) fail("missing or oversized file")
+            val bytes = library.readBytes()
+            val elf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            if (!bytes.copyOfRange(0, 7).contentEquals(byteArrayOf(0x7f, 0x45, 0x4c, 0x46, 2, 1, 1)) ||
+                elf.getShort(16).toInt() != 3 || elf.getShort(18).toInt() != machine || elf.getInt(20) != 1
+            ) fail("wrong type or architecture")
+            val phoff = elf.getLong(32)
+            val entsize = elf.getShort(54).toInt() and 0xffff
+            val count = elf.getShort(56).toInt() and 0xffff
+            if ((elf.getShort(52).toInt() and 0xffff) != 64 || entsize != 56 || count !in 1..4096 ||
+                phoff < 0 || phoff > bytes.size || count.toLong() * entsize > bytes.size - phoff
+            ) fail("invalid program headers")
+            data class Segment(val flags: Int, val start: Long, val end: Long)
+            val loads = mutableListOf<Segment>()
+            val relros = mutableListOf<Segment>()
+            repeat(count) { index ->
+                val at = (phoff + index.toLong() * entsize).toInt()
+                val type = elf.getInt(at)
+                if (type == 1 || type == 0x6474e552) {
+                    val flags = elf.getInt(at + 4)
+                    val offset = elf.getLong(at + 8)
+                    val addr = elf.getLong(at + 16)
+                    val fileSize = elf.getLong(at + 32)
+                    val memSize = elf.getLong(at + 40)
+                    val align = elf.getLong(at + 48)
+                    if (offset < 0 || offset > bytes.size || addr < 0 || fileSize < 0 || memSize < fileSize ||
+                        fileSize > bytes.size - offset || memSize > Long.MAX_VALUE - addr
+                    ) fail("invalid segment bounds")
+                    if (type == 1) {
+                        if (align < page || (align and (align - 1)) != 0L || offset % align != addr % align)
+                            fail("LOAD segment is not 16 KiB aligned")
+                        loads.add(Segment(flags, addr, addr + memSize))
+                    } else relros.add(Segment(flags, addr, addr + memSize))
+                }
+            }
+            if (loads.isEmpty() || relros.isEmpty()) fail("LOAD or RELRO segment missing")
+            for (relro in relros) {
+                val container = loads.filter { it.flags and 2 != 0 && it.start <= relro.start && relro.end <= it.end }
+                if (container.size != 1) fail("RELRO must fit one writable LOAD")
+                if (relro.end % page != 0L) {
+                    if (relro.end > Long.MAX_VALUE - (page - 1)) fail("RELRO address overflow")
+                    val protectedEnd = ((relro.end + page - 1) / page) * page
+                    if (relro.end != container.single().end ||
+                        loads.any { it.flags and 2 != 0 && it.start < protectedEnd && it.end > relro.end }
+                    ) fail("RELRO overlaps writable data in a 16 KiB page")
+                }
+            }
+        }
+    }
+}
 tasks.configureEach {
-    if (name == "preBuild" || name.startsWith("assemble")) dependsOn(verifyPtyNotices)
+    if (name == "preBuild" || name.startsWith("assemble")) dependsOn(verifyPtyNotices, verifyPtyElfPages)
 }
 
 dependencies {
