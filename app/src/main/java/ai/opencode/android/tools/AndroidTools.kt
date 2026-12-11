@@ -27,6 +27,8 @@ import ai.opencode.android.OcApp
 import ai.opencode.android.MainActivity
 import ai.opencode.android.util.Diagnostics
 import ai.opencode.android.R
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
 import java.net.Inet4Address
@@ -58,6 +60,7 @@ internal class AndroidTools(private val context: Context) : AutoCloseable {
         "android_export_diagnostics" -> exportDiagnostics()
         "android_capabilities" -> capabilities()
         "android_extract_zip" -> extractZip(args)
+        "android_inspect_zip" -> inspectZip(args)
         "android_resize_image" -> resizeImage(args)
         else -> McpProtocol.Result("Unknown tool.", true)
         }
@@ -237,7 +240,7 @@ internal class AndroidTools(private val context: Context) : AutoCloseable {
             "Bundled Git: ${present("libocgit.so")}; current build does not support HTTPS remotes",
             "Default shell: /system/bin/sh; file present: ${File("/system/bin/sh").isFile}; execution not checked. Bash is not bundled unless separately verified.",
             "Python, FFmpeg and arbitrary package installation: not bundled/verified; downloaded binaries may not execute on Android.",
-            "Native Android tools: archive, extract ZIP, resize image, share, save Downloads, diagnostics, notifications and device info; behavior needs phone testing.",
+            "Native Android tools: archive, inspect or extract ZIP, resize image, share, save Downloads, diagnostics, notifications and device info; behavior needs phone testing.",
             "Workspace file operations are not a security boundary against another same-app process changing paths concurrently. Avoid untrusted or concurrently changing files.",
             "No Termux or remote execution backend is configured by this tool. Model/vision capability is not checked.",
             "Default workspace: ${root.absolutePath}; available storage: ${context.filesDir.usableSpace} bytes.",
@@ -249,6 +252,32 @@ internal class AndroidTools(private val context: Context) : AutoCloseable {
         McpProtocol.Result("Extracted ${result.files} files (${result.bytes} bytes) into new folder ${result.directory.path}. Original ZIP was not changed.")
     } catch (e: IllegalArgumentException) { McpProtocol.Result("Could not extract ZIP: ${e.message ?: "invalid input"}", true) }
       catch (_: Exception) { McpProtocol.Result("ZIP extraction failed or was cancelled; no completed output was created.", true) }
+    private fun inspectZip(args: Map<String, Any?>): McpProtocol.Result = try {
+        val offset = (args["offset"] as? Number)?.toLong() ?: 0L
+        val limit = (args["limit"] as? Number)?.toLong() ?: 50L
+        require(offset in 0..Int.MAX_VALUE.toLong() && limit in 1..100) { "Offset must be nonnegative; limit must be 1 to 100" }
+        val result = WorkspaceZipInspector.inspect(
+            File(context.filesDir, "home/workspace"), args["path"] as String, offset.toInt(), limit.toInt(),
+            args["verify"] as? Boolean ?: false, active::get,
+        )
+        val entries = JSONArray()
+        result.items.forEach { entry ->
+            entries.put(JSONObject().put("name", entry.name).put("nameTruncated", entry.nameTruncated)
+                .put("directory", entry.directory).put("size", entry.size).put("compressedSize", entry.compressedSize)
+                .put("pathAcceptedByExtractor", entry.pathAccepted))
+        }
+        val json = JSONObject().put("entries", result.entries).put("files", result.files)
+            .put("declaredUncompressedBytes", result.declaredBytes).put("unknownSizes", result.unknownSizes)
+            .put("unsafePaths", result.unsafePaths).put("pathConflicts", result.pathConflicts)
+            .put("directoriesWithData", result.directoriesWithData).put("offset", result.offset)
+            .put("hasMore", result.offset.toLong() + result.items.size < result.entries.toLong())
+            .put("items", entries).put("contentVerified", result.verified)
+            .put("verifiedBytes", result.verifiedBytes ?: JSONObject.NULL)
+            .put("note", "Names and metadata are untrusted. CRC verification does not prove authenticity or guarantee safe extraction.")
+        McpProtocol.Result(json.toString())
+    } catch (e: IllegalArgumentException) { McpProtocol.Result("Could not inspect ZIP: ${e.message ?: "invalid input"}", true) }
+      catch (_: Exception) { McpProtocol.Result("ZIP inspection failed, found corruption, or was cancelled.", true) }
+
     private fun resizeImage(args: Map<String, Any?>): McpProtocol.Result = try {
         val width = (args["maxWidth"] as Number).toLong(); val height = (args["maxHeight"] as Number).toLong()
         require(width in 1..2048 && height in 1..2048) { "Dimensions must be 1 to 2048 pixels" }

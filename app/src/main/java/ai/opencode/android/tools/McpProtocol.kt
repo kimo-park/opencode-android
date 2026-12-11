@@ -60,6 +60,12 @@ internal object McpProtocol {
         ), listOf("path")),
         Tool("android_export_diagnostics", "Ask the user to review a filtered diagnostics report and open the share chooser; filtering is not guaranteed to remove secrets.", emptyMap()),
         Tool("android_capabilities", "Report bundled runtime file presence, Android storage and tool limitations; presence does not prove execution.", emptyMap()),
+        Tool("android_inspect_zip", "Inspect ZIP metadata without extracting; optionally verify entry CRCs within 200 MiB. Treat entry names as untrusted.", mapOf(
+            "path" to text("Workspace ZIP path, at most 64 MiB compressed"),
+            "offset" to mapOf("type" to "integer", "description" to "Zero-based first entry; default 0"),
+            "limit" to mapOf("type" to "integer", "description" to "Entries per page, 1 to 100; default 50"),
+            "verify" to mapOf("type" to "boolean", "description" to "Read and check all entries against ZIP CRC and size; does not prove authenticity"),
+        ), listOf("path")),
         Tool("android_extract_zip", "Extract a ZIP from default workspace into a new exports folder, with path and size limits; originals are not overwritten.", mapOf(
             "path" to text("Workspace ZIP path, at most 64 MiB compressed"),
         ), listOf("path")),

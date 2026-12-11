@@ -22,9 +22,9 @@ class McpProtocolTest {
         assertEquals("2025-11-25", result(unknown)["protocolVersion"])
     }
 
-    @Test fun catalogContainsThirteenNamedToolsAndCompleteSchemas() {
+    @Test fun catalogContainsFourteenNamedToolsAndCompleteSchemas() {
         val tools = result(McpProtocol.handle(request("tools/list"), noCall))["tools"] as List<*>
-        assertEquals(13, tools.size)
+        assertEquals(14, tools.size)
         assertEquals(McpProtocol.tools.map { it.name }.toSet(), tools.map { (it as Map<*, *>)["name"] }.toSet())
         tools.forEach {
             val schema = (it as Map<*, *>)["inputSchema"] as Map<*, *>
@@ -109,6 +109,17 @@ class McpProtocolTest {
             val reply = McpProtocol.handle(request("tools/call", mapOf("name" to name, "arguments" to args))) { actual, _ -> assertEquals(name, actual); McpProtocol.Result("ok") }
             assertEquals(false, result(reply)["isError"])
         }
+    }
+
+    @Test fun zipInspectionValidatesAndRoutesArguments() {
+        val missing = McpProtocol.handle(request("tools/call", mapOf("name" to "android_inspect_zip")), noCall)
+        assertEquals(-32602, error(missing)["code"])
+        val bad = McpProtocol.handle(request("tools/call", mapOf("name" to "android_inspect_zip", "arguments" to mapOf("path" to "a.zip", "verify" to "true"))), noCall)
+        assertEquals(-32602, error(bad)["code"])
+        val good = McpProtocol.handle(request("tools/call", mapOf("name" to "android_inspect_zip", "arguments" to mapOf("path" to "a.zip", "offset" to 10, "limit" to 25, "verify" to true)))) { name, args ->
+            assertEquals("android_inspect_zip", name); assertEquals(true, args["verify"]); McpProtocol.Result("ok")
+        }
+        assertEquals(false, result(good)["isError"])
     }
 
     @Test fun notificationsDoNotReceiveResponses() {
