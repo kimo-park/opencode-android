@@ -104,6 +104,15 @@ class SettingsActivity : AppCompatActivity() {
             ) { on -> config.autoStart = on },
         )
 
+        // The opt-in only changes the next server launch; it never edits user config files.
+        root.addView(
+            switchRow(
+                getString(R.string.settings_extended_context),
+                config.extendedContext,
+                getString(R.string.settings_extended_context_desc),
+            ) { on -> config.extendedContext = on },
+        )
+
         // ---- Shim ----
         root.addView(
             switchRow(

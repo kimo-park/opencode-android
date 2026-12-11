@@ -127,6 +127,27 @@ class ServerEnvTest {
     }
 
     @Test
+    fun extendedContextIsOptInAndComposesWithSkillConfig() {
+        assertFalse(ServerEnv.build(input).environment.containsKey("OPENCODE_CONFIG_CONTENT"))
+        val standalone = ServerEnv.build(input.copy(extendedContext = true)).environment
+        assertEquals("{\"compaction\":{\"keep\":{\"tokens\":30000}}}", standalone["OPENCODE_CONFIG_CONTENT"])
+        val combined = ServerEnv.build(input.copy(
+            extendedContext = true,
+            androidToolsUrl = "http://127.0.0.1:1234/mcp",
+            androidSkillDir = "/a/\"skill\"/dir",
+        )).environment
+        assertEquals(
+            "{\"skills\":[\"/a/\\\"skill\\\"/dir\"],\"compaction\":{\"keep\":{\"tokens\":30000}}}",
+            combined["OPENCODE_CONFIG_CONTENT"],
+        )
+        // A disabled preference never overrides the user's own compaction settings.
+        val disabled = ServerEnv.build(input.copy(
+            androidToolsUrl = "http://127.0.0.1:1234/mcp", androidSkillDir = "/skill",
+        )).environment["OPENCODE_CONFIG_CONTENT"]
+        assertEquals("{\"skills\":[\"/skill\"]}", disabled)
+    }
+
+    @Test
     fun extraPathDirsAreIncluded() {
         val env = ServerEnv.build(input.copy(extraPathDirs = listOf("/data/extra/bin"))).environment
         assertTrue(env["PATH"]!!.split(":").contains("/data/extra/bin"))

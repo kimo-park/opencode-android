@@ -34,6 +34,11 @@ class ServerConfig private constructor(context: Context) {
         get() = prefs.getBoolean(KEY_SHIM, Build.VERSION.SDK_INT in 31..32)
         set(value) = prefs.edit().putBoolean(KEY_SHIM, value).apply()
 
+    /** Opt-in: retain a larger recent-text tail when OpenCode compacts a conversation. */
+    var extendedContext: Boolean
+        get() = prefs.getBoolean(KEY_EXTENDED_CONTEXT, false)
+        set(value) = prefs.edit().putBoolean(KEY_EXTENDED_CONTEXT, value).apply()
+
     val password: String
         get() {
             prefs.getString(KEY_PASSWORD, null)?.let { return it }
@@ -63,6 +68,7 @@ class ServerConfig private constructor(context: Context) {
         private const val PREFS = "opencode-server"
         private const val KEY_PORT = "port"
         private const val KEY_AUTOSTART = "autostart"
+        private const val KEY_EXTENDED_CONTEXT = "extended_context"
         private const val KEY_SHIM = "shim"
         private const val KEY_PASSWORD = "password"
 

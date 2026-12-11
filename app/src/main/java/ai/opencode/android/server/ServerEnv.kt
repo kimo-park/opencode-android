@@ -39,6 +39,8 @@ object ServerEnv {
         val extraPathDirs: List<String> = emptyList(),
         val androidToolsUrl: String? = null,
         val androidSkillDir: String? = null,
+        // Opt-in: bounded increase to OpenCode's compaction tail; not a model window change.
+        val extendedContext: Boolean = false,
     )
 
     data class Launch(
@@ -93,10 +95,18 @@ object ServerEnv {
             input.shimPath?.let { put("LD_PRELOAD", it) }
             if (input.androidToolsUrl != null) {
                 put("OPENCODE_ANDROID_TOOLS_URL", input.androidToolsUrl)
-                input.androidSkillDir?.let {
-                    put("OPENCODE_CONFIG_CONTENT", "{\"skills\":[\"${escapeJson(it)}\"]}")
-                }
             }
+            // Compose the inline overlay once. It has higher precedence than user/project
+            // config, so the optional keep override is explicitly user-controlled. Auto,
+            // background and buffer settings are deliberately left untouched.
+            val overlay = mutableListOf<String>()
+            if (input.androidToolsUrl != null) input.androidSkillDir?.let {
+                overlay.add("\"skills\":[\"${escapeJson(it)}\"]")
+            }
+            if (input.extendedContext) {
+                overlay.add("\"compaction\":{\"keep\":{\"tokens\":30000}}")
+            }
+            if (overlay.isNotEmpty()) put("OPENCODE_CONFIG_CONTENT", overlay.joinToString(",", "{", "}"))
         }
 
         val command = listOf(

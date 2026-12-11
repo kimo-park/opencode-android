@@ -366,6 +366,7 @@ class ServerController(
                 shimPath = stagedExec(nativeLibDir, "libocshim.so").takeIf { config.shimEnabled && it != null },
                 androidToolsUrl = tools?.url,
                 androidSkillDir = skillDir.absolutePath,
+                extendedContext = config.extendedContext,
             ),
         )
 
