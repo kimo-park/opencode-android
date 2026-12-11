@@ -41,6 +41,8 @@ object ServerEnv {
         val androidSkillDir: String? = null,
         // Opt-in: bounded increase to OpenCode's compaction tail; not a model window change.
         val extendedContext: Boolean = false,
+        // Experimental upstream history search, enabled only after explicit opt-in.
+        val searchableHistory: Boolean = false,
     )
 
     data class Launch(
@@ -107,6 +109,10 @@ object ServerEnv {
                 overlay.add("\"compaction\":{\"keep\":{\"tokens\":30000}}")
             }
             if (overlay.isNotEmpty()) put("OPENCODE_CONFIG_CONTENT", overlay.joinToString(",", "{", "}"))
+            // An experimental block in the inline overlay would mask *all* flags
+            // from a user's lower-priority block. The per-flag environment override
+            // changes only sqlite_fts and leaves their other flags intact.
+            if (input.searchableHistory) put("OPENCODE_FLAGS", "sqlite_fts")
         }
 
         val command = listOf(

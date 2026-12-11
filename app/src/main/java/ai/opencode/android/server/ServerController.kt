@@ -367,6 +367,7 @@ class ServerController(
                 androidToolsUrl = tools?.url,
                 androidSkillDir = skillDir.absolutePath,
                 extendedContext = config.extendedContext,
+                searchableHistory = config.searchableHistory,
             ),
         )
 

@@ -39,6 +39,11 @@ class ServerConfig private constructor(context: Context) {
         get() = prefs.getBoolean(KEY_EXTENDED_CONTEXT, false)
         set(value) = prefs.edit().putBoolean(KEY_EXTENDED_CONTEXT, value).apply()
 
+    /** Opt-in to upstream's experimental local index and conversation-search tools. */
+    var searchableHistory: Boolean
+        get() = prefs.getBoolean(KEY_SEARCHABLE_HISTORY, false)
+        set(value) = prefs.edit().putBoolean(KEY_SEARCHABLE_HISTORY, value).apply()
+
     val password: String
         get() {
             prefs.getString(KEY_PASSWORD, null)?.let { return it }
@@ -69,6 +74,7 @@ class ServerConfig private constructor(context: Context) {
         private const val KEY_PORT = "port"
         private const val KEY_AUTOSTART = "autostart"
         private const val KEY_EXTENDED_CONTEXT = "extended_context"
+        private const val KEY_SEARCHABLE_HISTORY = "searchable_history"
         private const val KEY_SHIM = "shim"
         private const val KEY_PASSWORD = "password"
 

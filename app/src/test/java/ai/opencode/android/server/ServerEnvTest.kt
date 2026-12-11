@@ -148,6 +148,26 @@ class ServerEnvTest {
     }
 
     @Test
+    fun searchableHistoryIsOptInAndComposesWithoutOtherConfigOverrides() {
+        assertFalse(ServerEnv.build(input).environment.containsKey("OPENCODE_CONFIG_CONTENT"))
+        val searchOnly = ServerEnv.build(input.copy(searchableHistory = true)).environment
+        assertFalse(searchOnly.containsKey("OPENCODE_CONFIG_CONTENT"))
+        assertEquals("sqlite_fts", searchOnly["OPENCODE_FLAGS"])
+        val combined = ServerEnv.build(input.copy(androidToolsUrl = "http://127.0.0.1:1234/mcp", androidSkillDir = "/skill",
+            extendedContext = true, searchableHistory = true)).environment
+        assertEquals("sqlite_fts", combined["OPENCODE_FLAGS"])
+        assertEquals(
+            "{\"skills\":[\"/skill\"],\"compaction\":{\"keep\":{\"tokens\":30000}}}",
+            combined["OPENCODE_CONFIG_CONTENT"],
+        )
+        assertFalse(ServerEnv.build(input.copy(searchableHistory = false)).environment.containsKey("OPENCODE_FLAGS"))
+        assertEquals(
+            "{\"compaction\":{\"keep\":{\"tokens\":30000}}}",
+            ServerEnv.build(input.copy(extendedContext = true, searchableHistory = false)).environment["OPENCODE_CONFIG_CONTENT"],
+        )
+    }
+
+    @Test
     fun extraPathDirsAreIncluded() {
         val env = ServerEnv.build(input.copy(extraPathDirs = listOf("/data/extra/bin"))).environment
         assertTrue(env["PATH"]!!.split(":").contains("/data/extra/bin"))

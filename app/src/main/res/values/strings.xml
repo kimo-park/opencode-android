@@ -30,6 +30,8 @@
     <string name="settings_autostart_desc">Restart the local agent server after boot or app update.</string>
     <string name="settings_extended_context">Longer recent conversation context</string>
     <string name="settings_extended_context_desc">Opt in, then restart the server. Requests up to 30,000 recent text tokens alongside OpenCode’s summary, instead of its default 15,000. This temporarily overrides custom compaction keep settings; turning it off restores them. It can increase provider costs and may not suit small context windows. It does not guarantee recall or increase the model’s limit.</string>
+    <string name="settings_searchable_history">Search conversation history (experimental)</string>
+    <string name="settings_searchable_history_desc">Opt in, then restart the server. Lets the agent search stored conversations, including across projects; retrieved text may be sent to your model provider. Creates a local search index containing private information and using extra storage. Turning this off removes this app’s request but does not erase the index or stop its database triggers updating it. Other configuration can also enable it. Search and recall are not guaranteed.</string>
     <string name="settings_shim">close_range compatibility shim</string>
     <string name="settings_shim_desc">Work around Android 12/12L seccomp traps that crash the Bun runtime at startup. Costs a little syscall overhead; leave enabled if the server crashes immediately on this device.</string>
     <string name="settings_password">Server password</string>

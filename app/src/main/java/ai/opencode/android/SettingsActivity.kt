@@ -113,6 +113,14 @@ class SettingsActivity : AppCompatActivity() {
             ) { on -> config.extendedContext = on },
         )
 
+        root.addView(
+            switchRow(
+                getString(R.string.settings_searchable_history),
+                config.searchableHistory,
+                getString(R.string.settings_searchable_history_desc),
+            ) { on -> config.searchableHistory = on },
+        )
+
         // ---- Shim ----
         root.addView(
             switchRow(
