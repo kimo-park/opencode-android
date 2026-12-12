@@ -2,6 +2,7 @@ import java.io.File
 import java.security.MessageDigest
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.file.Files
 
 plugins {
     alias(libs.plugins.android.application)
@@ -16,8 +17,8 @@ android {
         applicationId = "ai.opencode.android"
         minSdk = 30 // Android 11+: MANAGE_EXTERNAL_STORAGE flow, modern FGS types, current WebView baseline.
         targetSdk = 35
-        versionCode = 10
-        versionName = "2.4.4-android.10"
+        versionCode = 11
+        versionName = "2.4.4-android.11"
 
         // NOTE: no ndk.abiFilters here — AGP rejects ndk abiFilters when splits.abi is
         // configured (they must agree, and the splits list drives native packaging).
@@ -238,20 +239,44 @@ tasks.configureEach {
     if (name == "preBuild" || name.startsWith("assemble")) dependsOn(verifyPtyNotices, verifyPtyElfPages)
 }
 
-// Experimental Linux executables must not accidentally enter a public release.
-// Remove this guard only when corresponding source, notices and integration are
-// actually ready for distribution; a checksum alone is not a license audit.
-val rejectUnreviewedLinuxRelease = tasks.register("rejectUnreviewedLinuxRelease") {
+// Fail closed if Linux binaries, corresponding sources or notices differ from
+// the reviewed pinned set. This does not establish Android compatibility.
+val verifyLinuxReleasePayload = tasks.register("verifyLinuxReleasePayload") {
     doLast {
-        val names = setOf("libproot.so", "libproot-loader.so", "liboclinuxshell.so")
+        val expected = mapOf(
+            "libproot.so" to "1e97a7fa6d9a52c808c34ed4a54982a634d2c6ec42e6c87ec28e19e44ed3b2fe",
+            "libproot-loader.so" to "e427c4fac91d18a197e6624e5907b408b1868f86de9022f06e8f39448b991fe1",
+            "liboclinuxshell.so" to "b18e85684029f501bb20addd01ebb6d144660b6bdacdee1e38c744b6ec0ca030",
+        )
         val root = file("src/main/jniLibs")
-        val staged = if (root.isDirectory) root.walkTopDown().filter { it.isFile && it.name in names }.toList() else emptyList()
-        if (staged.isNotEmpty()) throw GradleException("Unreviewed experimental Linux binaries are staged; release packaging is blocked until source and licensing are ready.")
+        val staged = if (root.isDirectory) root.walkTopDown().filter { it.isFile && it.name in expected }.toList() else emptyList()
+        if (staged.isEmpty()) return@doLast
+        val arm = file("src/main/jniLibs/arm64-v8a")
+        if (staged.size != expected.size || staged.any { it.parentFile != arm }) throw GradleException("Incomplete or unsupported Linux runtime payload")
+        fun digest(f: File): String {
+            if (!f.isFile || Files.isSymbolicLink(f.toPath()) || f.length() !in 1..(16L * 1024 * 1024)) throw GradleException("Missing or invalid Linux release file: ${f.name}")
+            return MessageDigest.getInstance("SHA-256").digest(f.readBytes()).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        }
+        expected.forEach { (name, hash) -> if (digest(arm.resolve(name)) != hash) throw GradleException("Linux binary changed: $name") }
+        val notices = file("src/main/assets/licenses/embedded-linux")
+        val manifest = notices.resolve("MANIFEST.sha256")
+        if (digest(manifest) != "ef7705bd4a4e550d9fbad37876ac9d68b4a454cd7e1711b66ca596e843b6218a") throw GradleException("Linux notice manifest changed")
+        val paths = mutableSetOf<String>()
+        manifest.readLines().forEach { line ->
+            val m = Regex("^([0-9a-f]{64})  ([A-Za-z0-9_.+/-]+)$").matchEntire(line) ?: throw GradleException("Invalid Linux notice manifest")
+            val path = m.groupValues[2]
+            if (path.startsWith("/") || path.split('/').any { it.isBlank() || it == "." || it == ".." } || !paths.add(path)) throw GradleException("Invalid Linux notice path")
+            if (digest(notices.resolve(path)) != m.groupValues[1]) throw GradleException("Linux notice missing or changed: $path")
+        }
+        val required = setOf("README.txt", "UPSTREAM-LICENSE.txt", "GPL-2.0.txt", "GPL-3.0.txt", "LGPL-3.0.txt", "NDK-NOTICE.txt", "NDK-NOTICE-TOOLCHAIN.txt", "proot-source.tar.gz")
+        val actual = notices.walkTopDown().filter { it.isFile && it != manifest }.map { it.relativeTo(notices).invariantSeparatorsPath }.toSet()
+        if (!paths.containsAll(required) || paths != actual) throw GradleException("Linux notices or corresponding source incomplete")
+        if (digest(notices.resolve("proot-source.tar.gz")) != "e562089e34755e610bd82f88d2727370449af86da21a12d9fb5dd81316f848c4") throw GradleException("Linux corresponding source changed")
     }
 }
 tasks.configureEach {
     if ((name.startsWith("package") || name.startsWith("bundle") || name.startsWith("assemble")) && name.contains("Release")) {
-        dependsOn(rejectUnreviewedLinuxRelease)
+        dependsOn(verifyLinuxReleasePayload)
     }
 }
 
