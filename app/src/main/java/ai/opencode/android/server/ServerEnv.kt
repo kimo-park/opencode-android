@@ -18,6 +18,16 @@ package ai.opencode.android.server
  */
 object ServerEnv {
 
+    /** Unused until provisioning, explicit opt-in, and a guest probe are integrated. */
+    data class LinuxShell(
+        val launcher: String,
+        val proot: String,
+        val loader: String,
+        val rootfs: String,
+        val temporary: String,
+        val workspace: String,
+    )
+
     data class Input(
         val bunPath: String,
         val entryPath: String,
@@ -43,6 +53,7 @@ object ServerEnv {
         val extendedContext: Boolean = false,
         // Experimental upstream history search, enabled only after explicit opt-in.
         val searchableHistory: Boolean = false,
+        val linuxShell: LinuxShell? = null,
     )
 
     data class Launch(
@@ -87,7 +98,14 @@ object ServerEnv {
             put("OPENCODE_CONFIG_DIR", "${input.homeDir}/.config/opencode")
             // Loopback-only server auth (same scheme as the desktop sidecar).
             put("OPENCODE_PASSWORD", input.password)
-            put("SHELL", input.shellPath)
+            put("SHELL", input.linuxShell?.launcher ?: input.shellPath)
+            input.linuxShell?.let { linux ->
+                put("OC_LINUX_PROOT", linux.proot)
+                put("OC_LINUX_LOADER", linux.loader)
+                put("OC_LINUX_ROOTFS", linux.rootfs)
+                put("OC_LINUX_TMP", linux.temporary)
+                put("OC_LINUX_WORKSPACE", linux.workspace)
+            }
             put("TERM", "xterm-256color")
             put("PATH", pathDirs.joinToString(":"))
             input.ptyBinPath?.let { put("OPENCODE_PTY_BIN", it) }

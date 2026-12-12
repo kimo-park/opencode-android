@@ -65,6 +65,23 @@ class ServerEnvTest {
     }
 
     @Test
+    fun embeddedLinuxIsDisabledUnlessExplicitlyProvided() {
+        val normal = ServerEnv.build(input).environment
+        assertEquals("/system/bin/sh", normal["SHELL"])
+        assertFalse(normal.keys.any { it.startsWith("OC_LINUX_") })
+        val linux = ServerEnv.LinuxShell("/files/managed/bash", "/native/libproot.so", "/native/libloader.so",
+            "/files/linux/rootfs", "/files/linux/tmp", "/files/home/workspace")
+        val env = ServerEnv.build(input.copy(linuxShell = linux)).environment
+        assertEquals(linux.launcher, env["SHELL"])
+        assertEquals(linux.proot, env["OC_LINUX_PROOT"])
+        assertEquals(linux.loader, env["OC_LINUX_LOADER"])
+        assertEquals(linux.rootfs, env["OC_LINUX_ROOTFS"])
+        assertEquals(linux.temporary, env["OC_LINUX_TMP"])
+        assertEquals(linux.workspace, env["OC_LINUX_WORKSPACE"])
+        assertEquals("test-password", env["OPENCODE_PASSWORD"])
+    }
+
+    @Test
     fun pathPrefersNativeLibraryDir() {
         val env = ServerEnv.build(input).environment
         val path = env["PATH"] ?: error("PATH missing")
