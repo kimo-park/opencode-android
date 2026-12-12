@@ -238,6 +238,23 @@ tasks.configureEach {
     if (name == "preBuild" || name.startsWith("assemble")) dependsOn(verifyPtyNotices, verifyPtyElfPages)
 }
 
+// Experimental Linux executables must not accidentally enter a public release.
+// Remove this guard only when corresponding source, notices and integration are
+// actually ready for distribution; a checksum alone is not a license audit.
+val rejectUnreviewedLinuxRelease = tasks.register("rejectUnreviewedLinuxRelease") {
+    doLast {
+        val names = setOf("libproot.so", "libproot-loader.so", "liboclinuxshell.so")
+        val root = file("src/main/jniLibs")
+        val staged = if (root.isDirectory) root.walkTopDown().filter { it.isFile && it.name in names }.toList() else emptyList()
+        if (staged.isNotEmpty()) throw GradleException("Unreviewed experimental Linux binaries are staged; release packaging is blocked until source and licensing are ready.")
+    }
+}
+tasks.configureEach {
+    if ((name.startsWith("package") || name.startsWith("bundle") || name.startsWith("assemble")) && name.contains("Release")) {
+        dependsOn(rejectUnreviewedLinuxRelease)
+    }
+}
+
 dependencies {
     implementation("org.apache.commons:commons-compress:1.27.1")
     implementation(libs.androidx.core.ktx)

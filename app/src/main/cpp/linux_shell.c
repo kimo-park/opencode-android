@@ -25,6 +25,7 @@ static int option(char *dest, size_t cap, const char *prefix, const char *value)
 int main(int argc, char **argv) {
     const char *proot = getenv("OC_LINUX_PROOT"), *loader = getenv("OC_LINUX_LOADER");
     const char *rootfs = getenv("OC_LINUX_ROOTFS"), *tmp = getenv("OC_LINUX_TMP"), *workspace = getenv("OC_LINUX_WORKSPACE");
+    const char *dns = getenv("OC_LINUX_DNS");
     char cwd[PATH_MAX], cwd_real[PATH_MAX], workspace_real[PATH_MAX];
     if (argc < 1 || argc > 1024 || !safe_path(proot) || !safe_path(loader) || !safe_path(rootfs) ||
         !safe_path(tmp) || !safe_path(workspace) || !is_type(proot, 0) || !is_type(loader, 0) ||
@@ -37,7 +38,11 @@ int main(int argc, char **argv) {
     if (strncmp(cwd_real, workspace_real, length) || (cwd_real[length] != '\0' && cwd_real[length] != '/')) {
         fputs("Working directory is outside the configured workspace.\n", stderr); return 126;
     }
-    char root_opt[PATH_MAX + 16], cwd_opt[PATH_MAX + 16], bind_opt[2 * PATH_MAX + 16];
+    char root_opt[PATH_MAX + 16], cwd_opt[PATH_MAX + 16], bind_opt[2 * PATH_MAX + 16], dns_opt[PATH_MAX + 32];
+    if (dns && (!safe_path(dns) || !is_type(dns, 0) ||
+        snprintf(dns_opt, sizeof dns_opt, "--bind=%s:/etc/resolv.conf", dns) >= (int)sizeof dns_opt)) {
+        fputs("Linux DNS configuration is invalid.\n", stderr); return 126;
+    }
     if (!option(root_opt, sizeof root_opt, "--rootfs=", rootfs) || !option(cwd_opt, sizeof cwd_opt, "--cwd=", cwd_real) ||
         snprintf(bind_opt, sizeof bind_opt, "--bind=%s:%s", workspace_real, workspace_real) >= (int)sizeof bind_opt) {
         fputs("Linux environment path is too long.\n", stderr); return 126;
@@ -56,7 +61,9 @@ int main(int argc, char **argv) {
     args[n++] = (char *)proot; args[n++] = root_opt; args[n++] = cwd_opt;
     args[n++] = "-0"; args[n++] = "--kill-on-exit"; args[n++] = "--link2symlink";
     args[n++] = "--bind=/dev"; args[n++] = "--bind=/proc"; args[n++] = "--bind=/sys";
-    args[n++] = bind_opt; args[n++] = "/bin/bash";
+    args[n++] = bind_opt;
+    if (dns) args[n++] = dns_opt;
+    args[n++] = "/bin/bash";
     for (int i = 1; i < argc; i++) args[n++] = argv[i];
     args[n] = NULL;
     execv(proot, args);

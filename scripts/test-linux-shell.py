@@ -41,6 +41,17 @@ class ShellBridgeTest(unittest.TestCase):
         self.assertEqual(result['home'], '/root')
         self.assertIsNone(result['password'])
 
+    def test_optional_dns_bind_and_invalid_path(self):
+        dns = self.base/'resolv.conf'
+        dns.write_text('nameserver 192.0.2.1\n')
+        env = dict(self.env, OC_LINUX_DNS=str(dns))
+        p = subprocess.run([str(self.binary), '-c', 'true'], cwd=self.base/'workspace', env=env, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn('--bind=' + str(dns) + ':/etc/resolv.conf', json.loads(p.stdout)['args'])
+        env['OC_LINUX_DNS'] = str(self.base/'not-present')
+        p = subprocess.run([str(self.binary)], cwd=self.base/'workspace', env=env, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 126)
+
     def test_workspace_and_required_paths(self):
         p = subprocess.run([str(self.binary), '-c', 'true'], cwd=self.base/'other', env=self.env, capture_output=True, text=True)
         self.assertEqual(p.returncode, 126)

@@ -26,6 +26,7 @@ object ServerEnv {
         val rootfs: String,
         val temporary: String,
         val workspace: String,
+        val dnsFile: String? = null,
     )
 
     data class Input(
@@ -105,6 +106,7 @@ object ServerEnv {
                 put("OC_LINUX_ROOTFS", linux.rootfs)
                 put("OC_LINUX_TMP", linux.temporary)
                 put("OC_LINUX_WORKSPACE", linux.workspace)
+                linux.dnsFile?.let { put("OC_LINUX_DNS", it) }
             }
             put("TERM", "xterm-256color")
             put("PATH", pathDirs.joinToString(":"))
