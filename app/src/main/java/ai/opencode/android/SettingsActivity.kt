@@ -297,7 +297,8 @@ class SettingsActivity : AppCompatActivity() {
                 running -> "Downloading and preparing Linux… Keep OpenCode running."
                 installed -> "Linux base prepared. " +
                     (if (status?.state == ServerState.RUNNING) controller.linuxStatus() else "Server is not running.") +
-                    "\nRequested: Linux shell ${if (config.linuxEnabled) "on" else "off"}; direct Linux DNS ${if (config.linuxDirectDns) "on" else "off"}. Changes apply after server restart."
+                    "\nRequested: Linux shell ${if (config.linuxEnabled) "on" else "off"}; direct Linux DNS ${if (config.linuxDirectDns) "on" else "off"}. Changes apply after server restart." +
+                    (OcServerService.currentLinuxDnsWarning()?.let { "\n$it" } ?: "")
                 installState is LinuxInstallCoordinator.State.Failed -> "Preparation failed. Check available storage and your connection before retrying."
                 installState is LinuxInstallCoordinator.State.Cancelled -> "Preparation cancelled."
                 else -> "Linux base is not prepared."

@@ -99,6 +99,8 @@ class OcServerService : Service() {
         linuxDnsMonitor = null
     }
 
+    private fun linuxDnsWarning(): String? = synchronized(linuxDnsLock) { linuxDnsMonitor?.lastWarning }
+
     private fun ensureAndroidTools() {
         if (toolsServer != null) return
         runCatching {
@@ -217,6 +219,7 @@ class OcServerService : Service() {
 
         fun controller(context: Context): ServerController? = instance?.controller
         internal fun linuxInstaller(): LinuxRuntimeInstaller? = instance?.linuxInstaller
+        internal fun currentLinuxDnsWarning(): String? = instance?.linuxDnsWarning()
 
         fun start(context: Context, action: String = ACTION_START) {
             val intent = Intent(context, OcServerService::class.java).setAction(action)

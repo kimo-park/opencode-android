@@ -25,6 +25,7 @@ import androidx.core.content.FileProvider
 import ai.opencode.android.FileTransferPolicy
 import ai.opencode.android.OcApp
 import ai.opencode.android.MainActivity
+import ai.opencode.android.server.OcServerService
 import ai.opencode.android.util.Diagnostics
 import ai.opencode.android.R
 import org.json.JSONArray
@@ -232,14 +233,17 @@ internal class AndroidTools(private val context: Context) : AutoCloseable {
         val nativeDir = File(context.applicationInfo.nativeLibraryDir)
         fun present(name: String): String = if (File(nativeDir, name).isFile) "present; execution not checked" else "not found"
         val root = File(context.filesDir, "home/workspace")
+        val linuxStatus = OcServerService.controller(context)?.linuxStatus() ?: "Linux shell status unavailable"
         return McpProtocol.Result(listOf(
             "Execution environment: standalone Android app, ABI ${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}",
             "Bun runtime: ${present("libocbun.so")}", "Search (ripgrep): ${present("libocrg.so")}",
             "Persistent terminal helper: ${present("libocpty.so")}",
             "Android ephemeral PTY library: ${present("libocbunpty.so")}; separate from the persistent terminal helper",
             "Bundled Git: ${present("libocgit.so")}; current build does not support HTTPS remotes",
-            "Default shell: /system/bin/sh; file present: ${File("/system/bin/sh").isFile}; execution not checked. Bash is not bundled unless separately verified.",
-            "Python, FFmpeg and arbitrary package installation: not bundled/verified; downloaded binaries may not execute on Android.",
+            "Android shell: /system/bin/sh; file present: ${File("/system/bin/sh").isFile}; execution not checked.",
+            "Optional built-in Linux shell: $linuxStatus. A project or user shell override may take precedence; test the actual command environment.",
+            "Linux compatibility components: PRoot ${present("libproot.so")}; launcher ${present("liboclinuxshell.so")}. Presence is not proof that Linux runs.",
+            "Python, FFmpeg and package installation are not verified; tool and native dependency compatibility varies by device.",
             "Native Android tools: archive, inspect or extract ZIP, resize image, share, save Downloads, diagnostics, notifications and device info; behavior needs phone testing.",
             "Workspace file operations are not a security boundary against another same-app process changing paths concurrently. Avoid untrusted or concurrently changing files.",
             "No Termux or remote execution backend is configured by this tool. Model/vision capability is not checked.",

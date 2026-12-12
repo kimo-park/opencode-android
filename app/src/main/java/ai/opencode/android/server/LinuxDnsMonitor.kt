@@ -57,7 +57,7 @@ internal class LinuxDnsMonitor(context: Context) : AutoCloseable {
     }
 
     private fun refreshQuietly() = synchronized(lock) {
-        if (active) runCatching { writeCurrent() }.onFailure { lastWarning = "Could not update Linux DNS" }
+        if (active) runCatching { writeCurrent() }.onFailure { lastWarning = "Could not update Linux DNS; previous servers may still be used" }
     }
 
     private fun writeCurrent() {
