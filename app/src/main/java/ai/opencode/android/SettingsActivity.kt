@@ -22,6 +22,7 @@ import androidx.appcompat.app.AppCompatActivity
 import ai.opencode.android.util.LogRedactor
 import ai.opencode.android.util.Diagnostics
 import ai.opencode.android.server.OcServerService
+import ai.opencode.android.server.LinuxInstallCoordinator
 import ai.opencode.android.server.ServerConfig
 import ai.opencode.android.server.ServerConstants
 import ai.opencode.android.server.ServerState
@@ -41,6 +42,9 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var logText: TextView
     private lateinit var portInput: EditText
     private lateinit var passwordView: TextView
+    private var linuxStatusText: TextView? = null
+    private var linuxInstallButton: Button? = null
+    private var linuxCancelButton: Button? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private val refreshRunnable = object : Runnable {
@@ -120,6 +124,39 @@ class SettingsActivity : AppCompatActivity() {
                 getString(R.string.settings_searchable_history_desc),
             ) { on -> config.searchableHistory = on },
         )
+
+        // The installer remains a preview until shell, network and licensing work
+        // are complete. It is hidden entirely in builds without the native components.
+        val nativeDir = File(applicationInfo.nativeLibraryDir)
+        if (android.os.Build.SUPPORTED_ABIS.contains("arm64-v8a") &&
+            listOf("libproot.so", "libproot-loader.so", "liboclinuxshell.so").all { File(nativeDir, it).isFile }
+        ) {
+            root.addView(TextView(this).apply {
+                text = "Linux environment (preview)"
+                textSize = 15f
+                setPadding(0, 24, 0, 8)
+            })
+            linuxStatusText = TextView(this).also { root.addView(it) }
+            linuxInstallButton = button("Prepare Linux base") {
+                val installer = OcServerService.linuxInstaller()
+                if (installer == null || OcServerService.controller(this)?.status()?.state != ServerState.RUNNING) {
+                    android.widget.Toast.makeText(this, "Start the OpenCode server first", android.widget.Toast.LENGTH_LONG).show()
+                } else {
+                    AlertDialog.Builder(this)
+                        .setTitle("Download Linux base?")
+                        .setMessage("This downloads about 30 MB from Ubuntu and extracts roughly 100 MB into OpenCode's private storage. At least 512 MB free is required. Future tools use more space and data.\n\nLinux programs run with OpenCode's Android app permissions; this is not a security sandbox. Only install software you trust. Network privacy, package installs and Linux commands are not ready in this preview. The existing Android shell remains unchanged.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Download") { _, _ ->
+                            if (!installer.startApproved()) android.widget.Toast.makeText(this, "Could not start installation", android.widget.Toast.LENGTH_LONG).show()
+                            refresh()
+                        }.show()
+                }
+            }.also { root.addView(it) }
+            linuxCancelButton = button("Cancel Linux download") {
+                OcServerService.linuxInstaller()?.cancel()
+                refresh()
+            }.also { root.addView(it) }
+        }
 
         // ---- Shim ----
         root.addView(
@@ -219,6 +256,23 @@ class SettingsActivity : AppCompatActivity() {
             else -> "STOPPED"
         }
         logText.text = LogRedactor.redact(controller?.logTail(120)?.ifEmpty { "(no log output yet)" } ?: "(no server running)", config.password)
+        linuxStatusText?.let { label ->
+            val installer = OcServerService.linuxInstaller()
+            val installState = installer?.state()
+            val running = installState is LinuxInstallCoordinator.State.Running
+            val installed = installer?.hasInstalledBase() == true
+            label.text = when {
+                installer == null -> "Start OpenCode to prepare the Linux base."
+                running && (installState as LinuxInstallCoordinator.State.Running).cancelling -> "Cancelling Linux preparation…"
+                running -> "Downloading and preparing Linux… Keep OpenCode running."
+                installed -> "Linux base prepared. Linux commands and package installs are not enabled yet."
+                installState is LinuxInstallCoordinator.State.Failed -> "Preparation failed. Check available storage and your connection before retrying."
+                installState is LinuxInstallCoordinator.State.Cancelled -> "Preparation cancelled."
+                else -> "Not prepared. This preview does not enable Linux commands."
+            }
+            linuxInstallButton?.isEnabled = installer != null && status?.state == ServerState.RUNNING && !running && !installed
+            linuxCancelButton?.isEnabled = running && !(installState as LinuxInstallCoordinator.State.Running).cancelling
+        }
     }
 
     // ---- tiny layout helpers ----------------------------------------------------------

@@ -16,17 +16,26 @@ internal object LinuxGuestProbe {
         require(timeoutSeconds in 1..60)
         val workspace = File(linux.workspace).canonicalFile
         if (!workspace.isDirectory) return Result(false, "Workspace is missing")
-        val plan = try {
-            LinuxCommandPlan.build(LinuxCommandPlan.Input(
-                linux.proot, linux.loader, linux.rootfs, linux.temporary,
-                workspace.path, workspace.path, "printf '$MARKER'",
-            ))
-        } catch (_: Exception) { return Result(false, "Invalid Linux runtime paths") }
+        // Test the exact named launcher selected as SHELL, not just PRoot directly:
+        // the app-private symlink, wrapper, guest bash and argument flow can each fail.
+        // This deliberately does not claim network, package installation or security.
+        val launcher = File(linux.launcher)
+        if (!launcher.isAbsolute) return Result(false, "Invalid Linux runtime paths")
         var process: Process? = null
         try {
-            val builder = ProcessBuilder(plan.argv).directory(workspace).redirectErrorStream(true)
+            val command = "test -x /usr/bin/apt-get && printf '$MARKER'"
+            val builder = ProcessBuilder(launcher.path, "-c", command)
+                .directory(workspace).redirectErrorStream(true)
             builder.environment().clear()
-            builder.environment().putAll(plan.environment)
+            builder.environment().putAll(mapOf(
+                "OC_LINUX_PROOT" to linux.proot,
+                "OC_LINUX_LOADER" to linux.loader,
+                "OC_LINUX_ROOTFS" to linux.rootfs,
+                "OC_LINUX_TMP" to linux.temporary,
+                "OC_LINUX_WORKSPACE" to workspace.path,
+                "TERM" to "xterm-256color",
+            ))
+            linux.dnsFile?.let { builder.environment()["OC_LINUX_DNS"] = it }
             val started = builder.start()
             process = started
             started.outputStream.close()

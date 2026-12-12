@@ -33,11 +33,13 @@ class OcServerService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var toolsServer: AndroidToolsServer? = null
     private var toolsOperations: AndroidTools? = null
+    private lateinit var linuxInstaller: LinuxRuntimeInstaller
     @Volatile private var toolsEndpoint: AndroidToolsEndpoint? = null
 
     override fun onCreate() {
         super.onCreate()
         config = ServerConfig.get(this)
+        linuxInstaller = LinuxRuntimeInstaller(this)
         controller = ServerController(this, config, androidToolsEndpoint = { toolsEndpoint }) { onStatus(it) }
         instance = this
     }
@@ -168,6 +170,7 @@ class OcServerService : Service() {
     }
 
     override fun onDestroy() {
+        linuxInstaller.close()
         controller.stop()
         stopAndroidTools()
         releaseWakeLock()
@@ -188,6 +191,7 @@ class OcServerService : Service() {
             private set
 
         fun controller(context: Context): ServerController? = instance?.controller
+        internal fun linuxInstaller(): LinuxRuntimeInstaller? = instance?.linuxInstaller
 
         fun start(context: Context, action: String = ACTION_START) {
             val intent = Intent(context, OcServerService::class.java).setAction(action)
