@@ -36,6 +36,7 @@ internal object LinuxGuestProbe {
                 "TERM" to "xterm-256color",
             ))
             linux.dnsFile?.let { builder.environment()["OC_LINUX_DNS"] = it }
+            linux.sharedStorage?.let { builder.environment()["OC_LINUX_SHARED"] = it }
             val started = builder.start()
             process = started
             started.outputStream.close()

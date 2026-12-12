@@ -85,6 +85,7 @@ class ServerController(
     private val context: Context,
     private val config: ServerConfig,
     private val androidToolsEndpoint: () -> AndroidToolsEndpoint? = { null },
+    private val linuxDnsFile: () -> File = { error("Linux DNS monitor is not configured") },
     private val onStatus: (ServerStatus) -> Unit = {},
 ) {
 
@@ -108,6 +109,10 @@ class ServerController(
 
     @Volatile
     private var lastError: String? = null
+
+    @Volatile
+    private var linuxStatusText: String = "Linux shell is off"
+    internal fun linuxStatus(): String = linuxStatusText
 
     @Volatile
     private var startedAt: Long = 0
@@ -346,6 +351,34 @@ class ServerController(
         val tmpDir = File(context.filesDir, "tmp").apply { mkdirs() }
         val gitPath = stagedExec(nativeLibDir, "libocgit.so")
         val tools = androidToolsEndpoint()
+        // The UI archive is resolved relative to its module, not the project cwd.
+        val workspace = serverWorkingDirectory(homeDir)
+        if (!workspace.isDirectory && !workspace.mkdirs()) {
+            lastError = "Cannot create the default workspace at ${workspace.absolutePath}"
+            return SpawnOutcome.PERMANENT
+        }
+        val selectedLinux = LinuxShellSelector.select(config.linuxEnabled, prepare = {
+            check(android.os.Build.SUPPORTED_ABIS.contains("arm64-v8a")) { "Unsupported architecture" }
+            val native = File(nativeLibDir)
+            check(LinuxRuntimeIntegrity.verify(native)) { "Linux runtime integrity check failed" }
+            val prepared = LinuxShellPaths.prepare(context.filesDir, native, workspace)
+            // Shared storage is included only when Android's existing all-files
+            // permission has already been granted. PRoot is not a sandbox.
+            @Suppress("DEPRECATION")
+            val shared = if (android.os.Environment.isExternalStorageManager()) {
+                android.os.Environment.getExternalStorageDirectory().absoluteFile
+                    .takeIf { it.isDirectory }?.path
+            } else null
+            prepared.copy(
+                dnsFile = if (config.linuxDirectDns) linuxDnsFile().absolutePath else null,
+                sharedStorage = shared,
+            )
+        }, probe = { LinuxGuestProbe.probe(it) })
+        synchronized(lifecycleLock) {
+            if (!desiredRunning || lifecycleGeneration != generation) return SpawnOutcome.CANCELLED
+            linuxStatusText = selectedLinux.status
+        }
+        if (config.linuxEnabled) appendLog(selectedLinux.status)
 
         val launch = ServerEnv.build(
             ServerEnv.Input(
@@ -368,6 +401,7 @@ class ServerController(
                 androidSkillDir = skillDir.absolutePath,
                 extendedContext = config.extendedContext,
                 searchableHistory = config.searchableHistory,
+                linuxShell = selectedLinux.shell,
             ),
         )
 
@@ -379,12 +413,6 @@ class ServerController(
             runCatching { prepareBundledGitCommand(context.filesDir, File(gitPath)) }
                 .onSuccess { configureBundledGitCommand(pb.environment(), it) }
                 .onFailure { appendLog("Could not expose bundled Git on PATH: ${it.message}") }
-        }
-        // The UI archive is resolved relative to its module, not the project cwd.
-        val workspace = serverWorkingDirectory(homeDir)
-        if (!workspace.isDirectory && !workspace.mkdirs()) {
-            lastError = "Cannot create the default workspace at ${workspace.absolutePath}"
-            return SpawnOutcome.PERMANENT
         }
         pb.directory(workspace)
         pb.redirectErrorStream(true)

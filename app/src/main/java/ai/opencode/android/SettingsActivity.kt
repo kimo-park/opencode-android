@@ -45,6 +45,8 @@ class SettingsActivity : AppCompatActivity() {
     private var linuxStatusText: TextView? = null
     private var linuxInstallButton: Button? = null
     private var linuxCancelButton: Button? = null
+    private var linuxShellButton: Button? = null
+    private var linuxDnsButton: Button? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private val refreshRunnable = object : Runnable {
@@ -125,8 +127,7 @@ class SettingsActivity : AppCompatActivity() {
             ) { on -> config.searchableHistory = on },
         )
 
-        // The installer remains a preview until shell, network and licensing work
-        // are complete. It is hidden entirely in builds without the native components.
+        // Linux remains experimental and is hidden in builds without the native components.
         val nativeDir = File(applicationInfo.nativeLibraryDir)
         if (android.os.Build.SUPPORTED_ABIS.contains("arm64-v8a") &&
             listOf("libproot.so", "libproot-loader.so", "liboclinuxshell.so").all { File(nativeDir, it).isFile }
@@ -144,7 +145,7 @@ class SettingsActivity : AppCompatActivity() {
                 } else {
                     AlertDialog.Builder(this)
                         .setTitle("Download Linux base?")
-                        .setMessage("This downloads about 30 MB from Ubuntu and extracts roughly 100 MB into OpenCode's private storage. At least 512 MB free is required. Future tools use more space and data.\n\nLinux programs run with OpenCode's Android app permissions; this is not a security sandbox. Only install software you trust. Network privacy, package installs and Linux commands are not ready in this preview. The existing Android shell remains unchanged.")
+                        .setMessage("This downloads about 30 MB from Ubuntu and extracts roughly 100 MB into OpenCode's private storage. At least 512 MB free is required. Future tools use more space and data.\n\nLinux programs run with OpenCode's Android app permissions; this is not a security sandbox. Only install software you trust. Downloading the base does not enable Linux commands. Compatibility, networking and package installation vary by device.")
                         .setNegativeButton("Cancel", null)
                         .setPositiveButton("Download") { _, _ ->
                             if (!installer.startApproved()) android.widget.Toast.makeText(this, "Could not start installation", android.widget.Toast.LENGTH_LONG).show()
@@ -155,6 +156,35 @@ class SettingsActivity : AppCompatActivity() {
             linuxCancelButton = button("Cancel Linux download") {
                 OcServerService.linuxInstaller()?.cancel()
                 refresh()
+            }.also { root.addView(it) }
+            linuxShellButton = button("Linux shell") {
+                val enabling = !config.linuxEnabled
+                AlertDialog.Builder(this)
+                    .setTitle(if (enabling) "Enable Linux commands?" else "Turn Linux commands off?")
+                    .setMessage(if (enabling)
+                        "The Linux shell will be used as the default after the next server restart if its startup check passes. User or project shell settings may take precedence. If the check fails, OpenCode uses its Android shell instead.\n\nCommands and downloaded software run with OpenCode's Android permissions, not in a security sandbox. They can access the default workspace and shared storage if all-files access was granted. Other locations may not be available. Trust the programs you run. The Ubuntu base configures package repositories over HTTP, so package requests may be visible on the network; signed APT metadata protects authenticity, not privacy."
+                    else
+                        "This takes effect after the next server restart. Existing commands may continue until they finish. Direct Linux DNS will also be turned off for future launches.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton(if (enabling) "Enable" else "Turn off") { _, _ ->
+                        config.linuxEnabled = enabling
+                        if (!enabling) config.linuxDirectDns = false
+                        refresh()
+                    }.show()
+            }.also { root.addView(it) }
+            linuxDnsButton = button("Linux DNS") {
+                val enabling = !config.linuxDirectDns
+                AlertDialog.Builder(this)
+                    .setTitle(if (enabling) "Allow direct Linux DNS?" else "Turn direct Linux DNS off?")
+                    .setMessage(if (enabling)
+                        "Linux will send DNS requests directly to servers reported by the network. These requests may bypass Android Private DNS or VPN DNS protections, and network operators or DNS providers may see queried names. The server list follows network changes when possible; if an update fails, an older server may be used until restart. No public DNS fallback is added. If you do not allow this, Linux hostname lookups may fail; network access by IP can still work.\n\nThis separate choice takes effect after the next server restart."
+                    else
+                        "This takes effect after the next server restart. Already running Linux commands may continue using their existing DNS configuration until they finish.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton(if (enabling) "Allow direct DNS" else "Turn off") { _, _ ->
+                        config.linuxDirectDns = enabling
+                        refresh()
+                    }.show()
             }.also { root.addView(it) }
         }
 
@@ -265,13 +295,19 @@ class SettingsActivity : AppCompatActivity() {
                 installer == null -> "Start OpenCode to prepare the Linux base."
                 running && (installState as LinuxInstallCoordinator.State.Running).cancelling -> "Cancelling Linux preparation…"
                 running -> "Downloading and preparing Linux… Keep OpenCode running."
-                installed -> "Linux base prepared. Linux commands and package installs are not enabled yet."
+                installed -> "Linux base prepared. " +
+                    (if (status?.state == ServerState.RUNNING) controller.linuxStatus() else "Server is not running.") +
+                    "\nRequested: Linux shell ${if (config.linuxEnabled) "on" else "off"}; direct Linux DNS ${if (config.linuxDirectDns) "on" else "off"}. Changes apply after server restart."
                 installState is LinuxInstallCoordinator.State.Failed -> "Preparation failed. Check available storage and your connection before retrying."
                 installState is LinuxInstallCoordinator.State.Cancelled -> "Preparation cancelled."
-                else -> "Not prepared. This preview does not enable Linux commands."
+                else -> "Linux base is not prepared."
             }
             linuxInstallButton?.isEnabled = installer != null && status?.state == ServerState.RUNNING && !running && !installed
             linuxCancelButton?.isEnabled = running && !(installState as LinuxInstallCoordinator.State.Running).cancelling
+            linuxShellButton?.text = if (config.linuxEnabled) "Turn Linux shell off" else "Enable Linux shell"
+            linuxShellButton?.isEnabled = !running && (installed || config.linuxEnabled)
+            linuxDnsButton?.text = if (config.linuxDirectDns) "Turn direct Linux DNS off" else "Allow direct Linux DNS"
+            linuxDnsButton?.isEnabled = !running && (config.linuxEnabled || config.linuxDirectDns)
         }
     }
 

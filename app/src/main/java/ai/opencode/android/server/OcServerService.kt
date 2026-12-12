@@ -34,13 +34,16 @@ class OcServerService : Service() {
     private var toolsServer: AndroidToolsServer? = null
     private var toolsOperations: AndroidTools? = null
     private lateinit var linuxInstaller: LinuxRuntimeInstaller
+    private val linuxDnsLock = Any()
+    private var linuxDnsMonitor: LinuxDnsMonitor? = null
+    private var linuxDnsClosed = false
     @Volatile private var toolsEndpoint: AndroidToolsEndpoint? = null
 
     override fun onCreate() {
         super.onCreate()
         config = ServerConfig.get(this)
         linuxInstaller = LinuxRuntimeInstaller(this)
-        controller = ServerController(this, config, androidToolsEndpoint = { toolsEndpoint }) { onStatus(it) }
+        controller = ServerController(this, config, androidToolsEndpoint = { toolsEndpoint }, linuxDnsFile = { prepareLinuxDns() }) { onStatus(it) }
         instance = this
     }
 
@@ -56,6 +59,7 @@ class OcServerService : Service() {
 
         when (intent?.action) {
             ACTION_STOP -> {
+                closeLinuxDns(permanent = true)
                 controller.stop()
                 stopAndroidTools()
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -63,6 +67,7 @@ class OcServerService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_RESTART -> {
+                closeLinuxDns(permanent = false)
                 ensureAndroidTools()
                 showNotification(buildNotification(getString(R.string.notif_restarting), ServerState.RESTARTING))
                 controller.restart()
@@ -73,6 +78,25 @@ class OcServerService : Service() {
             }
         }
         return START_STICKY
+    }
+
+    /** Only invoked after the separate direct-DNS opt-in is enabled. */
+    private fun prepareLinuxDns(): java.io.File = synchronized(linuxDnsLock) {
+        check(!linuxDnsClosed && config.linuxEnabled && config.linuxDirectDns) { "Linux DNS not enabled" }
+        linuxDnsMonitor?.let { return@synchronized it.resolver }
+        val monitor = LinuxDnsMonitor(this)
+        try {
+            monitor.start().also { linuxDnsMonitor = monitor }
+        } catch (error: Exception) {
+            monitor.close()
+            throw error
+        }
+    }
+
+    private fun closeLinuxDns(permanent: Boolean) = synchronized(linuxDnsLock) {
+        if (permanent) linuxDnsClosed = true
+        linuxDnsMonitor?.close()
+        linuxDnsMonitor = null
     }
 
     private fun ensureAndroidTools() {
@@ -170,6 +194,7 @@ class OcServerService : Service() {
     }
 
     override fun onDestroy() {
+        closeLinuxDns(permanent = true)
         linuxInstaller.close()
         controller.stop()
         stopAndroidTools()

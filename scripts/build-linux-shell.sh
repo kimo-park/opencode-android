@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Experimental ARM64 shell launcher; not yet wired to the app.
+# Experimental ARM64 shell launcher; user opt-in and a guest probe are required.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ndk="${ANDROID_NDK_HOME:-${ANDROID_HOME:-}/ndk/27.2.12479018}"
@@ -14,11 +14,15 @@ trap 'rm -f "$tmp"' EXIT
     -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 \
     "$root/app/src/main/cpp/linux_shell.c" -o "$tmp"
 "$tools/llvm-strip" --strip-unneeded "$tmp"
+# Keep the build output synchronized with LinuxRuntimeIntegrity. If source,
+# toolchain or flags change, review and update both pins deliberately.
+expected=b18e85684029f501bb20addd01ebb6d144660b6bdacdee1e38c744b6ec0ca030
+[[ "$(sha256sum "$tmp" | cut -d' ' -f1)" == "$expected" ]] || { echo 'Linux launcher hash differs from the reviewed pin' >&2; exit 1; }
 dest="$root/app/src/main/jniLibs/arm64-v8a/liboclinuxshell.so"
 if [[ -e "$dest" ]]; then
     cmp -s "$tmp" "$dest" || { echo "Refusing to replace existing $dest" >&2; exit 1; }
 else
     cp "$tmp" "$dest"
 fi
-echo 'Experimental Linux shell launcher staged; still not enabled in the app.'
+echo 'Experimental Linux shell launcher staged; release and device validation remain outstanding.'
 sha256sum "$dest"

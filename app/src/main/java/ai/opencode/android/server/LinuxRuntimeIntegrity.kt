@@ -11,7 +11,7 @@ internal object LinuxRuntimeIntegrity {
     val expected = mapOf(
         "libproot.so" to "1e97a7fa6d9a52c808c34ed4a54982a634d2c6ec42e6c87ec28e19e44ed3b2fe",
         "libproot-loader.so" to "e427c4fac91d18a197e6624e5907b408b1868f86de9022f06e8f39448b991fe1",
-        "liboclinuxshell.so" to "61539f34e4eabcb43f6b6b67dd08928341ab4654fc8de084d63c0d055305f378",
+        "liboclinuxshell.so" to "b18e85684029f501bb20addd01ebb6d144660b6bdacdee1e38c744b6ec0ca030",
     )
 
     fun verify(nativeDir: File, hashes: Map<String, String> = expected): Boolean = try {

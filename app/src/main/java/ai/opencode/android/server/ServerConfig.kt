@@ -44,6 +44,15 @@ class ServerConfig private constructor(context: Context) {
         get() = prefs.getBoolean(KEY_SEARCHABLE_HISTORY, false)
         set(value) = prefs.edit().putBoolean(KEY_SEARCHABLE_HISTORY, value).apply()
 
+    /** Linux shell and direct DNS are separate, explicitly approved opt-ins. */
+    var linuxEnabled: Boolean
+        get() = prefs.getBoolean(KEY_LINUX_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_LINUX_ENABLED, value).apply()
+
+    var linuxDirectDns: Boolean
+        get() = prefs.getBoolean(KEY_LINUX_DIRECT_DNS, false)
+        set(value) = prefs.edit().putBoolean(KEY_LINUX_DIRECT_DNS, value).apply()
+
     val password: String
         get() {
             prefs.getString(KEY_PASSWORD, null)?.let { return it }
@@ -77,6 +86,8 @@ class ServerConfig private constructor(context: Context) {
         private const val KEY_SEARCHABLE_HISTORY = "searchable_history"
         private const val KEY_SHIM = "shim"
         private const val KEY_PASSWORD = "password"
+        private const val KEY_LINUX_ENABLED = "linux_enabled"
+        private const val KEY_LINUX_DIRECT_DNS = "linux_direct_dns"
 
         @Volatile
         private var instance: ServerConfig? = null

@@ -27,6 +27,7 @@ object ServerEnv {
         val temporary: String,
         val workspace: String,
         val dnsFile: String? = null,
+        val sharedStorage: String? = null,
     )
 
     data class Input(
@@ -107,6 +108,7 @@ object ServerEnv {
                 put("OC_LINUX_TMP", linux.temporary)
                 put("OC_LINUX_WORKSPACE", linux.workspace)
                 linux.dnsFile?.let { put("OC_LINUX_DNS", it) }
+                linux.sharedStorage?.let { put("OC_LINUX_SHARED", it) }
             }
             put("TERM", "xterm-256color")
             put("PATH", pathDirs.joinToString(":"))

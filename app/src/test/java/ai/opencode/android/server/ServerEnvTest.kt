@@ -78,6 +78,11 @@ class ServerEnvTest {
         assertEquals(linux.rootfs, env["OC_LINUX_ROOTFS"])
         assertEquals(linux.temporary, env["OC_LINUX_TMP"])
         assertEquals(linux.workspace, env["OC_LINUX_WORKSPACE"])
+        assertFalse(env.containsKey("OC_LINUX_DNS"))
+        assertFalse(env.containsKey("OC_LINUX_SHARED"))
+        val optional = ServerEnv.build(input.copy(linuxShell = linux.copy(dnsFile = "/files/resolv.conf", sharedStorage = "/storage/emulated/0"))).environment
+        assertEquals("/files/resolv.conf", optional["OC_LINUX_DNS"])
+        assertEquals("/storage/emulated/0", optional["OC_LINUX_SHARED"])
         assertEquals("test-password", env["OPENCODE_PASSWORD"])
     }
 
