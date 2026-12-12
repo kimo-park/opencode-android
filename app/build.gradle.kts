@@ -260,7 +260,7 @@ val verifyLinuxReleasePayload = tasks.register("verifyLinuxReleasePayload") {
         expected.forEach { (name, hash) -> if (digest(arm.resolve(name)) != hash) throw GradleException("Linux binary changed: $name") }
         val notices = file("src/main/assets/licenses/embedded-linux")
         val manifest = notices.resolve("MANIFEST.sha256")
-        if (digest(manifest) != "ef7705bd4a4e550d9fbad37876ac9d68b4a454cd7e1711b66ca596e843b6218a") throw GradleException("Linux notice manifest changed")
+        if (digest(manifest) != "10d18816bb9fb1a18281adc25d1d6b22a547d4848066d345980ed475c63b961e") throw GradleException("Linux notice manifest changed")
         val paths = mutableSetOf<String>()
         manifest.readLines().forEach { line ->
             val m = Regex("^([0-9a-f]{64})  ([A-Za-z0-9_.+/-]+)$").matchEntire(line) ?: throw GradleException("Invalid Linux notice manifest")
@@ -268,10 +268,10 @@ val verifyLinuxReleasePayload = tasks.register("verifyLinuxReleasePayload") {
             if (path.startsWith("/") || path.split('/').any { it.isBlank() || it == "." || it == ".." } || !paths.add(path)) throw GradleException("Invalid Linux notice path")
             if (digest(notices.resolve(path)) != m.groupValues[1]) throw GradleException("Linux notice missing or changed: $path")
         }
-        val required = setOf("README.txt", "UPSTREAM-LICENSE.txt", "GPL-2.0.txt", "GPL-3.0.txt", "LGPL-3.0.txt", "NDK-NOTICE.txt", "NDK-NOTICE-TOOLCHAIN.txt", "proot-source.tar.gz")
+        val required = setOf("README.txt", "UPSTREAM-LICENSE.txt", "GPL-2.0.txt", "GPL-3.0.txt", "LGPL-3.0.txt", "NDK-NOTICE.txt", "NDK-NOTICE-TOOLCHAIN.txt", "proot-source.tar.gz.bin")
         val actual = notices.walkTopDown().filter { it.isFile && it != manifest }.map { it.relativeTo(notices).invariantSeparatorsPath }.toSet()
         if (!paths.containsAll(required) || paths != actual) throw GradleException("Linux notices or corresponding source incomplete")
-        if (digest(notices.resolve("proot-source.tar.gz")) != "e562089e34755e610bd82f88d2727370449af86da21a12d9fb5dd81316f848c4") throw GradleException("Linux corresponding source changed")
+        if (digest(notices.resolve("proot-source.tar.gz.bin")) != "e562089e34755e610bd82f88d2727370449af86da21a12d9fb5dd81316f848c4") throw GradleException("Linux corresponding source changed")
     }
 }
 tasks.configureEach {
