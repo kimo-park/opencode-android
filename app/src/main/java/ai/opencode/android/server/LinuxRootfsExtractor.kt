@@ -12,12 +12,13 @@ import java.util.zip.GZIPInputStream
 
 /**
  * Extracts a verified rootfs into a NEW empty private staging directory. Symlinks
- * and hardlinks are created only after regular files; absolute guest symlinks are
- * rewritten relative to the guest root, never to the Android host root.
+ * are created only after regular files; tar hardlinks are copied as independent
+ * regular files because Android app storage may forbid hardlink creation. Absolute
+ * guest symlinks are rewritten relative to the guest root, never the host root.
  *
- * The caller must verify the archive digest before calling and promote the staging
- * directory only after extraction and a guest execution check. This does not
- * defend against simultaneous malicious modification by another same-UID process.
+ * The caller must verify the archive digest before calling and validate the staged
+ * filesystem before promotion. Enabling the shell requires a separate guest probe.
+ * This does not defend against simultaneous malicious modification by another same-UID process.
  */
 internal object LinuxRootfsExtractor {
     const val MAX_FILES = 50_000
@@ -108,7 +109,28 @@ internal object LinuxRootfsExtractor {
             require(target != root && Files.isRegularFile(target, NOFOLLOW_LINKS) && !Files.isSymbolicLink(target)) { "Invalid hardlink target" }
             parentSafe(target)
             parentSafe(link.path)
-            Files.createLink(link.path, target)
+            // Android may deny hard links in an app's private directory. Materialize
+            // a separate file instead, counting its bytes toward the extraction cap.
+            // This intentionally does not preserve shared-inode semantics.
+            val size = Files.size(target)
+            require(size <= MAX_UNPACKED - bytes) { "Archive too large" }
+            var copied = 0L
+            Files.newInputStream(target, NOFOLLOW_LINKS).use { source ->
+                Files.newOutputStream(link.path, CREATE_NEW, WRITE).use { out ->
+                    val buffer = ByteArray(32768)
+                    while (true) {
+                        check(active()) { "Extraction cancelled" }
+                        val n = source.read(buffer)
+                        if (n < 0) break
+                        copied += n
+                        require(copied <= size && copied <= MAX_UNPACKED - bytes) { "Invalid hardlink size" }
+                        out.write(buffer, 0, n)
+                    }
+                }
+            }
+            require(copied == size) { "Truncated hardlink target" }
+            Files.setPosixFilePermissions(link.path, Files.getPosixFilePermissions(target, NOFOLLOW_LINKS))
+            bytes += copied
         }
         for (link in links.filterNot { it.hard }) {
             check(active()) { "Extraction cancelled" }

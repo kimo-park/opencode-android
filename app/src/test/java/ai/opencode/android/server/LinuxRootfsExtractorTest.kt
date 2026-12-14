@@ -43,9 +43,11 @@ class LinuxRootfsExtractorTest {
             Item("bin", type = '2'.code.toByte(), target = "/usr/bin"))
         val result = LinuxRootfsExtractor.extract(ByteArrayInputStream(data), root)
         assertEquals(3, result.entries)
-        assertEquals(3L, result.bytes)
+        assertEquals(6L, result.bytes) // Includes the independent hardlink copy.
         assertEquals("abc", root.resolve("bin/test").toFile().readText())
         assertEquals("abc", root.resolve("hard").toFile().readText())
+        assertFalse(Files.isSameFile(root.resolve("hard"), root.resolve("usr/bin/test")))
+        assertEquals(Files.getPosixFilePermissions(root.resolve("usr/bin/test")), Files.getPosixFilePermissions(root.resolve("hard")))
         assertFalse(Files.readSymbolicLink(root.resolve("bin")).isAbsolute)
     }
     @Test fun rejectsArchiveTraversalAndLinkEscapes() {
@@ -75,5 +77,10 @@ class LinuxRootfsExtractorTest {
         assertTrue(Files.isSymbolicLink(root.resolve("bin")))
         assertTrue(Files.isRegularFile(root.resolve("bin/sh")))
         assertTrue(Files.isRegularFile(root.resolve("usr/bin/apt")))
+        for ((copy, target) in listOf("usr/bin/perl5.38.2" to "usr/bin/perl", "usr/bin/uncompress" to "usr/bin/gunzip")) {
+            assertArrayEquals(Files.readAllBytes(root.resolve(target)), Files.readAllBytes(root.resolve(copy)))
+            assertFalse(Files.isSameFile(root.resolve(target), root.resolve(copy)))
+            assertEquals(Files.getPosixFilePermissions(root.resolve(target)), Files.getPosixFilePermissions(root.resolve(copy)))
+        }
     }
 }

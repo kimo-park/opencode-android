@@ -10,7 +10,15 @@ internal class LinuxInstallCoordinator(private val executor: Executor, private v
         data class Running(val cancelling: Boolean) : State
         data object Completed : State
         data object Cancelled : State
-        data object Failed : State
+        data class Failed(val reason: FailureReason) : State
+    }
+    // Fixed, non-sensitive categories only: never expose exception messages or paths.
+    enum class FailureReason { PERMISSION, IO, INVALID_DATA, UNEXPECTED }
+    private fun failureReason(error: Exception): FailureReason = when (error) {
+        is java.nio.file.AccessDeniedException, is SecurityException -> FailureReason.PERMISSION
+        is java.io.IOException -> FailureReason.IO
+        is IllegalArgumentException -> FailureReason.INVALID_DATA
+        else -> FailureReason.UNEXPECTED
     }
     private val lock = Any()
     private var current: State = State.Idle
@@ -31,8 +39,8 @@ internal class LinuxInstallCoordinator(private val executor: Executor, private v
                     install { active.get() }
                     // A completed install stays installed even if cancellation arrived too late.
                     State.Completed
-                } catch (_: Exception) {
-                    if (active.get()) State.Failed else State.Cancelled
+                } catch (error: Exception) {
+                    if (active.get()) State.Failed(failureReason(error)) else State.Cancelled
                 }
                 synchronized(lock) {
                     if (running === active) {
@@ -43,7 +51,7 @@ internal class LinuxInstallCoordinator(private val executor: Executor, private v
             }
         } catch (_: RuntimeException) {
             synchronized(lock) {
-                if (running === active) { current = State.Failed; running = null }
+                if (running === active) { current = State.Failed(FailureReason.UNEXPECTED); running = null }
             }
             return false
         }

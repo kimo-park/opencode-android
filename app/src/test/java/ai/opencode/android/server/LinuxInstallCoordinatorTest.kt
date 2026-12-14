@@ -41,9 +41,25 @@ class LinuxInstallCoordinatorTest {
         val queue = Queue()
         val failing = LinuxInstallCoordinator(queue) { error("test") }
         assertTrue(failing.start()); queue.runNext()
-        assertEquals(LinuxInstallCoordinator.State.Failed, failing.state())
+        assertEquals(LinuxInstallCoordinator.State.Failed(LinuxInstallCoordinator.FailureReason.UNEXPECTED), failing.state())
         val rejected = LinuxInstallCoordinator(Executor { throw RejectedExecutionException() }) { }
         assertFalse(rejected.start())
-        assertEquals(LinuxInstallCoordinator.State.Failed, rejected.state())
+        assertEquals(LinuxInstallCoordinator.State.Failed(LinuxInstallCoordinator.FailureReason.UNEXPECTED), rejected.state())
+    }
+    @Test fun failureCategoriesAvoidDisclosingPathsOrMessages() {
+        val cases = listOf(
+            java.nio.file.AccessDeniedException("/private/path") to LinuxInstallCoordinator.FailureReason.PERMISSION,
+            java.io.IOException("sensitive") to LinuxInstallCoordinator.FailureReason.IO,
+            IllegalArgumentException("sensitive") to LinuxInstallCoordinator.FailureReason.INVALID_DATA,
+            SecurityException("sensitive") to LinuxInstallCoordinator.FailureReason.PERMISSION,
+        )
+        for ((error, reason) in cases) {
+            val queue = Queue()
+            val failing = LinuxInstallCoordinator(queue) { throw error }
+            assertTrue(failing.start()); queue.runNext()
+            assertEquals(LinuxInstallCoordinator.State.Failed(reason), failing.state())
+            assertFalse(failing.state().toString().contains("sensitive"))
+            assertFalse(failing.state().toString().contains("/private/path"))
+        }
     }
 }
