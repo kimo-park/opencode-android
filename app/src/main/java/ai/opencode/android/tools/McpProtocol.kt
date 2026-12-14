@@ -55,8 +55,9 @@ internal object McpProtocol {
             "name" to text("Optional simple archive name"),
             "includeHidden" to mapOf("type" to "boolean", "description" to "Include hidden files and Git history only with informed user approval; they may contain secrets"),
         ), listOf("path")),
-        Tool("android_save_downloads", "Ask permission to copy a file from the default workspace into Downloads/OpenCode.", mapOf(
+        Tool("android_save_downloads", "Ask permission to copy a file from the default workspace into Downloads/OpenCode. Warns if estimated free space after copying falls below the reserve.", mapOf(
             "path" to text("Path of the workspace file to save, up to 64 MiB"),
+            "reserveMiB" to mapOf("type" to "integer", "description" to "Optional free-space warning reserve in MiB, 0 to 10240; default 1024. Estimates can be inaccurate."),
         ), listOf("path")),
         Tool("android_export_diagnostics", "Ask the user to review a filtered diagnostics report and open the share chooser; filtering is not guaranteed to remove secrets.", emptyMap()),
         Tool("android_capabilities", "Report bundled runtime file presence, Android storage and tool limitations; presence does not prove execution.", emptyMap()),

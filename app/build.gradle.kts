@@ -17,8 +17,8 @@ android {
         applicationId = "ai.opencode.android"
         minSdk = 30 // Android 11+: MANAGE_EXTERNAL_STORAGE flow, modern FGS types, current WebView baseline.
         targetSdk = 35
-        versionCode = 11
-        versionName = "2.4.4-android.11"
+        versionCode = 12
+        versionName = "2.4.4-android.12"
 
         // NOTE: no ndk.abiFilters here — AGP rejects ndk abiFilters when splits.abi is
         // configured (they must agree, and the splits list drives native packaging).
@@ -278,6 +278,47 @@ tasks.configureEach {
     if ((name.startsWith("package") || name.startsWith("bundle") || name.startsWith("assemble")) && name.contains("Release")) {
         dependsOn(verifyLinuxReleasePayload)
     }
+}
+
+// A release must include the exact independently rebuilt ARM64 tools and their
+// pinned notices/corresponding source. Hash checks do not establish device behavior.
+val verifyMediaReleasePayload = tasks.register("verifyMediaReleasePayload") {
+    doLast {
+        val binaryHashes = mapOf(
+            "libocjq.so" to "4852eec6727a23c39846f37b1dade2db7bbae0321b8f0594c4a594fb183e8797",
+            "libocffmpeg.so" to "1a497bb9ffaee29bcbfcce9e2bc051bd5c9349ce59a9ce8a5fe061d420e45634",
+            "libocffprobe.so" to "49979c099f9675587a6ad3d9022702e40a906c188b101da00d1b45a1da26fc40",
+        )
+        fun digest(f: File): String {
+            if (!f.isFile || Files.isSymbolicLink(f.toPath()) || f.length() !in 1..(32L * 1024 * 1024))
+                throw GradleException("Missing or invalid media release file: ${f.name}")
+            return MessageDigest.getInstance("SHA-256").digest(f.readBytes()).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        }
+        val arm = file("src/main/jniLibs/arm64-v8a")
+        binaryHashes.forEach { (name, wanted) ->
+            if (digest(arm.resolve(name)) != wanted) throw GradleException("Media binary changed: $name")
+        }
+        val nativeRoot = file("src/main/jniLibs")
+        val staged = if (nativeRoot.isDirectory) nativeRoot.walkTopDown().filter { it.isFile && it.name in binaryHashes }.toList() else emptyList()
+        if (staged.size != binaryHashes.size || staged.any { it.parentFile != arm }) throw GradleException("Unexpected media binary ABI")
+        val notices = file("src/main/assets/licenses/media-tools")
+        val manifest = notices.resolve("MANIFEST.sha256")
+        if (digest(manifest) != "b33467167153c94b7617130d5165e2f25983cdac40f55bb230f9ba7ab04584a4") throw GradleException("Media notice manifest changed")
+        val listed = mutableSetOf<String>()
+        manifest.readLines().forEach { line ->
+            val match = Regex("^([0-9a-f]{64})  ([A-Za-z0-9_.-]+)$").matchEntire(line) ?: throw GradleException("Invalid media notice manifest")
+            val name = match.groupValues[2]
+            if (!listed.add(name) || digest(notices.resolve(name)) != match.groupValues[1]) throw GradleException("Media notice missing or changed: $name")
+        }
+        val required = setOf("BUILD-MEDIA-TOOLS.sh", "FFMPEG-LGPL-2.1.txt", "JQ-COPYING.txt", "ONIGURUMA-COPYING.txt", "README.txt")
+        if (listed != required || digest(notices.resolve("ffmpeg-source.tar.xz.bin")) != "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433") throw GradleException("Media notices or corresponding source incomplete")
+        val actual = notices.walkTopDown().filter { it.isFile && it != manifest }.map { it.relativeTo(notices).invariantSeparatorsPath }.toSet()
+        if (actual != required + "ffmpeg-source.tar.xz.bin") throw GradleException("Unexpected media notice content")
+        if (digest(rootProject.file("scripts/build-media-tools.sh")) != digest(notices.resolve("BUILD-MEDIA-TOOLS.sh"))) throw GradleException("Media build script and packaged copy differ")
+    }
+}
+tasks.configureEach {
+    if ((name.startsWith("package") || name.startsWith("bundle") || name.startsWith("assemble")) && name.contains("Release")) dependsOn(verifyMediaReleasePayload)
 }
 
 dependencies {

@@ -96,6 +96,12 @@ class McpProtocolTest {
             assertEquals("android_save_downloads", n); McpProtocol.Result("ok")
         }
         assertEquals(false, result(good)["isError"])
+        val withReserve = McpProtocol.handle(request("tools/call", mapOf("name" to "android_save_downloads", "arguments" to mapOf("path" to "report.zip", "reserveMiB" to 2048)))) { _, args ->
+            assertEquals(2048, args["reserveMiB"]); McpProtocol.Result("ok")
+        }
+        assertEquals(false, result(withReserve)["isError"])
+        val badReserve = McpProtocol.handle(request("tools/call", mapOf("name" to "android_save_downloads", "arguments" to mapOf("path" to "report.zip", "reserveMiB" to "large"))), noCall)
+        assertEquals(-32602, error(badReserve)["code"])
     }
 
     @Test fun newToolsRequireCorrectArguments() {

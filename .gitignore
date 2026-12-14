@@ -11,6 +11,8 @@ local.properties
 #   * assets/runtime holds the generated JS bundle + embedded web UI archive.
 app/src/main/jniLibs/
 app/src/main/assets/runtime/
+# Recreated and checksum-verified from the official FFmpeg release when staging.
+app/src/main/assets/licenses/media-tools/ffmpeg-source.tar.xz.bin
 
 # Payload build cache (downloads, extracted intermediates)
 .staging-cache/

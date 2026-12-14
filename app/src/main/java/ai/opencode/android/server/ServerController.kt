@@ -349,6 +349,14 @@ class ServerController(
         }
         val homeDir = File(context.filesDir, "home").apply { mkdirs() }
         val tmpDir = File(context.filesDir, "tmp").apply { mkdirs() }
+        // These symlinks only name executables already extracted from the signed APK.
+        // A conflict disables the convenience names, not the server itself.
+        val toolLinks = try {
+            NativeToolLinks.prepare(context.filesDir, File(nativeLibDir))?.absolutePath
+        } catch (_: Exception) {
+            appendLog("Packaged tool command names unavailable; existing files were left untouched.")
+            null
+        }
         val gitPath = stagedExec(nativeLibDir, "libocgit.so")
         val tools = androidToolsEndpoint()
         // The UI archive is resolved relative to its module, not the project cwd.
@@ -388,6 +396,7 @@ class ServerController(
                 homeDir = homeDir.absolutePath,
                 tmpDir = tmpDir.absolutePath,
                 nativeLibDir = nativeLibDir,
+                extraPathDirs = listOfNotNull(toolLinks),
                 password = config.password,
                 port = currentPort,
                 ptyBinPath = stagedExec(nativeLibDir, "libocpty.so").takeIf { it != null },

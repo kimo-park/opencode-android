@@ -237,6 +237,7 @@ internal class AndroidTools(private val context: Context) : AutoCloseable {
         return McpProtocol.Result(listOf(
             "Execution environment: standalone Android app, ABI ${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}",
             "Bun runtime: ${present("libocbun.so")}", "Search (ripgrep): ${present("libocrg.so")}",
+            "Packaged media tools: ffmpeg ${present("libocffmpeg.so")}, ffprobe ${present("libocffprobe.so")}, jq ${present("libocjq.so")}; presence does not prove execution. Command aliases apply to the Android shell, not necessarily the Linux guest.",
             "Persistent terminal helper: ${present("libocpty.so")}",
             "Android ephemeral PTY library: ${present("libocbunpty.so")}; separate from the persistent terminal helper",
             "Bundled Git: ${present("libocgit.so")}; current build does not support HTTPS remotes",
@@ -362,10 +363,18 @@ internal class AndroidTools(private val context: Context) : AutoCloseable {
             ?: return McpProtocol.Result("File not found inside default workspace: ${workspace.absolutePath}.", true)
         val limit = 64L * 1024 * 1024
         if (source.length() > limit) return McpProtocol.Result("File exceeds the 64 MiB save limit.", true)
+        val reserveMiB = (args["reserveMiB"] as? Number)?.toLong() ?: StorageGuard.DEFAULT_RESERVE_MIB
+        if (reserveMiB !in 0..StorageGuard.MAX_RESERVE_MIB) return McpProtocol.Result("Storage warning reserve must be 0 to 10240 MiB.", true)
+        @Suppress("DEPRECATION")
+        val estimate = StorageGuard.estimate(Environment.getExternalStorageDirectory().usableSpace, source.length(), reserveMiB)
+        val storageMessage = if (estimate.freeBytes == null) "Free space could not be estimated."
+            else "Estimated free space: ${estimate.freeBytes} bytes; copy size: ${estimate.writeBytes} bytes; warning reserve: ${estimate.reserveBytes} bytes." +
+                (if (estimate.low) " WARNING: this copy may leave less than the reserve or fail for lack of space." else "") +
+                " Space may change or the Downloads volume may differ."
         val safeName = source.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(150).ifBlank { "file" }
         val dot = safeName.lastIndexOf('.').takeIf { it > 0 } ?: safeName.length
         val destName = safeName.substring(0, dot) + "-" + UUID.randomUUID().toString().take(8) + safeName.substring(dot)
-        val approval = AndroidToolForeground.confirm("The agent wants to save a copy of this file to Downloads/OpenCode:\n\n${source.path.take(500)}\n\nDestination name: $destName\n\nOther apps and people with access to Downloads may be able to see it.", active::get) {
+        val approval = AndroidToolForeground.confirm("The agent wants to save a copy of this file to Downloads/OpenCode:\n\n${source.path.take(500)}\n\nDestination name: $destName\n\n$storageMessage\n\nOther apps and people with access to Downloads may be able to see it.", active::get) {
             McpProtocol.Result("Approved")
         }
         if (approval.error) return approval
@@ -400,7 +409,7 @@ internal class AndroidTools(private val context: Context) : AutoCloseable {
             if (resolver.update(destination, done, null, null) != 1) error("Could not publish download")
             published = true
             val notice = notifySavedFile(destination, mime)
-            return McpProtocol.Result("Saved copy to Downloads/OpenCode/$destName ($mime). URI: $destination. $notice")
+            return McpProtocol.Result("Saved copy to Downloads/OpenCode/$destName ($mime). URI: $destination. $storageMessage $notice")
         } catch (_: Exception) { return McpProtocol.Result("Could not save the file to Downloads; the original was not changed.", true) }
         finally { if (!published && destination != null) runCatching { resolver.delete(destination, null, null) } }
     }
