@@ -68,6 +68,11 @@
             android:parentActivityName=".MainActivity"
             android:theme="@style/Theme.OpenCode.Settings" />
 
+        <!-- Read-only, certificate-pinned companion readiness probe. No command execution. -->
+        <service
+            android:name=".server.PocketHostBridgeService"
+            android:exported="true" />
+
         <service
             android:name=".server.OcServerService"
             android:exported="false"
