@@ -24,3 +24,10 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/.test-tmp"
           export JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$GITHUB_WORKSPACE/.test-tmp"
           ./gradlew --no-daemon -Poc.build.shim=false :app:testDebugUnitTest :app:compileDebugKotlin
+      - name: Publish JVM test report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pockethost-bridge-tests
+          path: app/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore

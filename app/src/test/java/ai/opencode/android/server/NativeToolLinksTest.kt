@@ -35,7 +35,7 @@ class NativeToolLinksTest {
             redirectErrorStream(true)
         }.start()
         val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor())
+        assertEquals("Alias execution failed: $output", 0, process.waitFor())
         assertTrue(output.contains(dir.resolve("jq").absolutePath))
         assertTrue(output.contains("alias-ok"))
     }
