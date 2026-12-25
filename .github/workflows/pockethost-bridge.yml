@@ -20,4 +20,7 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
       - name: Unit tests and Android compile
-        run: ./gradlew --no-daemon -Poc.build.shim=false :app:testDebugUnitTest :app:compileDebugKotlin
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/.test-tmp"
+          export JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$GITHUB_WORKSPACE/.test-tmp"
+          ./gradlew --no-daemon -Poc.build.shim=false :app:testDebugUnitTest :app:compileDebugKotlin
