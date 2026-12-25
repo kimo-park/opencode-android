@@ -24,11 +24,11 @@ class NativeToolLinksTest {
     @Test fun hostShellResolvesAndExecutesPackagedAlias() {
         val files = temporary.newFolder("files")
         val native = temporary.newFolder("native")
-        val hostEcho = java.nio.file.Paths.get("/bin/echo")
-        org.junit.Assume.assumeTrue(Files.isRegularFile(hostEcho))
+        val shell = java.nio.file.Paths.get("/bin/sh")
+        org.junit.Assume.assumeTrue(Files.isRegularFile(shell))
         val target = native.toPath().resolve("libocjq.so")
-        Files.copy(hostEcho, target)
-        Files.setPosixFilePermissions(target, Files.getPosixFilePermissions(hostEcho))
+        Files.write(target, "#!/bin/sh\nprintf '%s\\n' \"\$1\"\n".toByteArray())
+        assertTrue(target.toFile().setExecutable(true))
         val dir = NativeToolLinks.prepare(files, native)!!
         val process = ProcessBuilder("/bin/sh", "-c", "command -v jq && jq alias-ok").apply {
             environment()["PATH"] = dir.absolutePath + ":/bin"
