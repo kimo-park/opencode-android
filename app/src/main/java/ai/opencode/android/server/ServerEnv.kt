@@ -56,6 +56,9 @@ object ServerEnv {
         // Experimental upstream history search, enabled only after explicit opt-in.
         val searchableHistory: Boolean = false,
         val linuxShell: LinuxShell? = null,
+        // Opt-in user project goal/brief file, injected into new sessions via the
+        // config "instructions" list (same merge mechanism as "skills").
+        val goalInstructionsPath: String? = null,
     )
 
     data class Launch(
@@ -126,6 +129,9 @@ object ServerEnv {
             val overlay = mutableListOf<String>()
             if (input.androidToolsUrl != null) input.androidSkillDir?.let {
                 overlay.add("\"skills\":[\"${escapeJson(it)}\"]")
+            }
+            input.goalInstructionsPath?.let {
+                overlay.add("\"instructions\":[\"${escapeJson(it)}\"]")
             }
             if (input.extendedContext) {
                 overlay.add("\"compaction\":{\"keep\":{\"tokens\":30000}}")

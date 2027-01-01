@@ -13,10 +13,20 @@ class LinuxDnsConfigTest {
         assertFalse(result.contains("8.8.8.8"))
         assertFalse(result.contains("127.0.0.1"))
     }
-    @Test fun noServersDoesNotInjectPublicResolver() {
-        val result = LinuxDnsConfig.render(emptyList())
+    @Test fun noServersDoesNotInjectPublicResolverWhenFallbackDisabled() {
+        val result = LinuxDnsConfig.render(emptyList(), useFallback = false)
         assertFalse(result.lines().any { it.startsWith("nameserver ") })
         assertTrue(result.contains("resolution may fail"))
+    }
+    @Test fun noServersUsesFallbackResolversByDefault() {
+        val result = LinuxDnsConfig.render(emptyList())
+        assertTrue(result.contains("nameserver 1.1.1.1\n"))
+        assertTrue(result.contains("nameserver 8.8.8.8\n"))
+        assertTrue(result.contains("fallback"))
+        // Reported servers still win over fallbacks when present.
+        val withServers = LinuxDnsConfig.render(listOf(ip("192.0.2.9")))
+        assertTrue(withServers.contains("nameserver 192.0.2.9\n"))
+        assertFalse(withServers.contains("1.1.1.1"))
     }
     @Test fun limitsGlibcResolverToThree() {
         val result = LinuxDnsConfig.render((1..6).map { ip("192.0.2.$it") })

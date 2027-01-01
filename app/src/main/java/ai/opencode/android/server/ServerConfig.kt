@@ -53,6 +53,16 @@ class ServerConfig private constructor(context: Context) {
         get() = prefs.getBoolean(KEY_LINUX_DIRECT_DNS, false)
         set(value) = prefs.edit().putBoolean(KEY_LINUX_DIRECT_DNS, value).apply()
 
+    /** Opt-in: inject the user's project goal/brief into new sessions as instructions. */
+    var projectGoalEnabled: Boolean
+        get() = prefs.getBoolean(KEY_PROJECT_GOAL_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_PROJECT_GOAL_ENABLED, value).apply()
+
+    /** User-supplied goal text; sanitized and bounded on both write and read. */
+    var projectGoal: String
+        get() = sanitizeGoal(prefs.getString(KEY_PROJECT_GOAL, null))
+        set(value) = prefs.edit().putString(KEY_PROJECT_GOAL, sanitizeGoal(value)).apply()
+
     val password: String
         get() {
             prefs.getString(KEY_PASSWORD, null)?.let { return it }
@@ -79,6 +89,15 @@ class ServerConfig private constructor(context: Context) {
          * persisted value can never break spawning either.
          */
         fun normalizePort(raw: Int): Int = if (raw in 1024..65535) raw else DEFAULT_PORT
+
+        /** Bounded, control-character-free goal text (newlines and tabs preserved). */
+        fun sanitizeGoal(raw: String?): String {
+            if (raw.isNullOrEmpty()) return ""
+            val cleaned = raw.filter { it == '\n' || it == '\t' || it.code >= 32 && it.code != 127 }
+            return cleaned.trim().take(MAX_GOAL_LENGTH)
+        }
+
+        const val MAX_GOAL_LENGTH = 4000
         private const val PREFS = "opencode-server"
         private const val KEY_PORT = "port"
         private const val KEY_AUTOSTART = "autostart"
@@ -88,6 +107,8 @@ class ServerConfig private constructor(context: Context) {
         private const val KEY_PASSWORD = "password"
         private const val KEY_LINUX_ENABLED = "linux_enabled"
         private const val KEY_LINUX_DIRECT_DNS = "linux_direct_dns"
+        private const val KEY_PROJECT_GOAL_ENABLED = "project_goal_enabled"
+        private const val KEY_PROJECT_GOAL = "project_goal"
 
         @Volatile
         private var instance: ServerConfig? = null

@@ -37,6 +37,33 @@ class LinuxShellPathsTest {
         assertThrows(IllegalStateException::class.java) { LinuxShellPaths.prepare(p.files, p.native, p.workspace) }
         assertEquals("keep", link.toFile().readText())
     }
+    @Test fun removesStaleTmpLauncherFileAndSymlinkButKeepsDirectory() {
+        val p = layout()
+        val staleDir = File(p.files, "tmp/opencode").apply { mkdirs() }
+        val stale = File(staleDir, "oclinux.sh").apply { writeText("old hardcoded path") }
+        assertTrue(LinuxShellPaths.removeStaleTmpLauncher(p.files))
+        assertFalse(stale.exists())
+        assertFalse(LinuxShellPaths.removeStaleTmpLauncher(p.files))
+        val target = File(p.files, "real-launcher").apply { writeText("real") }
+        Files.createSymbolicLink(stale.toPath(), target.toPath())
+        assertTrue(LinuxShellPaths.removeStaleTmpLauncher(p.files))
+        assertFalse(Files.exists(stale.toPath()))
+        assertEquals("real", target.readText())
+        stale.mkdir()
+        assertFalse(LinuxShellPaths.removeStaleTmpLauncher(p.files))
+        assertTrue(stale.isDirectory)
+    }
+    @Test fun prunesStaleManagedShellDirFromPreviousInstallPath() {
+        val p = layout()
+        val first = LinuxShellPaths.prepare(p.files, p.native, p.workspace)
+        val firstDir = File(first.launcher).parentFile
+        val nativeB = File(p.files.parentFile, "native-b").apply { mkdir() }
+        listOf("liboclinuxshell.so", "libproot.so", "libproot-loader.so").forEach { File(nativeB, it).writeText("fixture") }
+        val second = LinuxShellPaths.prepare(p.files, nativeB, p.workspace)
+        assertNotEquals(first.launcher, second.launcher)
+        assertTrue(File(second.launcher).exists())
+        assertFalse(firstDir.exists())
+    }
     @Test fun rejectsSymlinkedManagedDirectoryAndMissingPayload() {
         val p = layout()
         Files.createSymbolicLink(File(p.files, "linux-shell").toPath(), temporary.newFolder().toPath())

@@ -190,6 +190,34 @@ class ServerEnvTest {
     }
 
     @Test
+    fun projectGoalInstructionsAreOptIn() {
+        // Absent by default: no instructions key is emitted.
+        val plain = ServerEnv.build(input).environment
+        assertFalse(plain.containsKey("OPENCODE_CONFIG_CONTENT"))
+        val goalOnly = ServerEnv.build(input.copy(
+            goalInstructionsPath = "/data/user/0/ai.opencode.android/files/home/.config/opencode/android-goal.md",
+        )).environment
+        assertEquals(
+            "{\"instructions\":[\"/data/user/0/ai.opencode.android/files/home/.config/opencode/android-goal.md\"]}",
+            goalOnly["OPENCODE_CONFIG_CONTENT"],
+        )
+        // Composes with the skill and compaction overlays, in a stable order.
+        val combined = ServerEnv.build(input.copy(
+            androidToolsUrl = "http://127.0.0.1:1234/mcp",
+            androidSkillDir = "/skill",
+            extendedContext = true,
+            goalInstructionsPath = "/goal.md",
+        )).environment
+        assertEquals(
+            "{\"skills\":[\"/skill\"],\"instructions\":[\"/goal.md\"],\"compaction\":{\"keep\":{\"tokens\":30000}}}",
+            combined["OPENCODE_CONFIG_CONTENT"],
+        )
+        // Paths are JSON-escaped like the skill directory value.
+        val escaped = ServerEnv.build(input.copy(goalInstructionsPath = "/a/\"goal\"/b.md")).environment
+        assertEquals("{\"instructions\":[\"/a/\\\"goal\\\"/b.md\"]}", escaped["OPENCODE_CONFIG_CONTENT"])
+    }
+
+    @Test
     fun extraPathDirsAreIncluded() {
         val env = ServerEnv.build(input.copy(extraPathDirs = listOf("/data/extra/bin"))).environment
         assertTrue(env["PATH"]!!.split(":").contains("/data/extra/bin"))

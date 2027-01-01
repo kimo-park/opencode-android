@@ -14,7 +14,8 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
  * Publishes current network DNS to a managed guest bind file. Linux queries those
  * servers directly and may bypass Android Private DNS or VPN DNS protections.
  * Experimental only: do not wire this into the app without an explicit separate
- * informed opt-in and a safe default. No public fallbacks are added.
+ * informed opt-in and a safe default. When the network reports no usable DNS,
+ * fallback resolvers are used within this already opt-in direct-DNS session only.
  */
 internal class LinuxDnsMonitor(context: Context) : AutoCloseable {
     private val app = context.applicationContext
@@ -63,13 +64,15 @@ internal class LinuxDnsMonitor(context: Context) : AutoCloseable {
     private fun writeCurrent() {
         val network = connectivity.activeNetwork
         val properties = network?.let { connectivity.getLinkProperties(it) }
-        val text = LinuxDnsConfig.render(properties?.dnsServers.orEmpty())
+        val text = LinuxDnsConfig.render(properties?.dnsServers.orEmpty(), useFallback = true)
         lastWarning = when {
-            text.lineSequence().none { it.startsWith("nameserver ") } -> "No usable network DNS was reported; Linux name resolution may fail"
+            text.contains("using fallback resolvers") -> "No usable network DNS was reported; Linux is using fallback resolvers for this opt-in direct-DNS session"
             else -> "Linux DNS is direct and may bypass Android Private DNS or VPN DNS protections"
         }
+        // Guard the slot as a regular file (removing a stale symlink or renaming a
+        // blocking directory aside) instead of failing the whole Linux startup.
+        LinuxResolvGuard.ensureRegularFileSlot(resolver)
         val target = resolver.toPath()
-        require(!Files.exists(target, NOFOLLOW_LINKS) || (Files.isRegularFile(target, NOFOLLOW_LINKS) && !Files.isSymbolicLink(target))) { "Invalid DNS file" }
         val temp = Files.createTempFile(target.parent, ".resolver-", ".tmp")
         try {
             Files.write(temp, text.toByteArray(Charsets.UTF_8))

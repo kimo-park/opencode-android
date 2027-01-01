@@ -35,4 +35,19 @@ class ServerConfigTest {
     fun acceptsLowerBound() {
         assertEquals(1024, ServerConfig.normalizePort(1024))
     }
+
+    @Test
+    fun sanitizeGoalHandlesBlankAndControlCharacters() {
+        assertEquals("", ServerConfig.sanitizeGoal(null))
+        assertEquals("", ServerConfig.sanitizeGoal(""))
+        assertEquals("", ServerConfig.sanitizeGoal("  \n\t "))
+        assertEquals("abc\nd\te", ServerConfig.sanitizeGoal("a\u0001b\u007Fc\nd\te"))
+        assertEquals("goal text", ServerConfig.sanitizeGoal("  goal text  "))
+    }
+
+    @Test
+    fun sanitizeGoalIsBounded() {
+        val long = ServerConfig.sanitizeGoal("x".repeat(5000))
+        assertEquals(ServerConfig.MAX_GOAL_LENGTH, long.length)
+    }
 }

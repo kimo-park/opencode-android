@@ -12,6 +12,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal fun configurePtySocketDirectory(environment: MutableMap<String, String>, tmpDir: File) {
     environment["OPENCODE_PTY_SOCKET_DIR"] = tmpDir.absolutePath
@@ -113,6 +114,76 @@ class ServerController(
     @Volatile
     private var linuxStatusText: String = "Linux shell is off"
     internal fun linuxStatus(): String = linuxStatusText
+
+    private val linuxProbing = AtomicBoolean(false)
+
+    /**
+     * Build a Linux shell candidate from the *current* install on every call:
+     * nativeLibraryDir is re-read from applicationInfo, so an APK update that moves
+     * the extracted libraries is picked up without any hardcoded path.
+     */
+    private fun prepareLinuxCandidate(workspace: File): ServerEnv.LinuxShell {
+        check(android.os.Build.SUPPORTED_ABIS.contains("arm64-v8a")) { "Unsupported architecture" }
+        val native = File(context.applicationInfo.nativeLibraryDir)
+        check(LinuxRuntimeIntegrity.verify(native)) { "Linux runtime integrity check failed" }
+        val prepared = LinuxShellPaths.prepare(context.filesDir, native, workspace)
+        // Shared storage is included only when Android's existing all-files
+        // permission has already been granted. PRoot is not a sandbox.
+        @Suppress("DEPRECATION")
+        val shared = if (android.os.Environment.isExternalStorageManager()) {
+            android.os.Environment.getExternalStorageDirectory().absoluteFile
+                .takeIf { it.isDirectory }?.path
+        } else null
+        return prepared.copy(
+            dnsFile = if (config.linuxDirectDns) linuxDnsFile().absolutePath else null,
+            sharedStorage = shared,
+        )
+    }
+
+    /**
+     * Live guest probe used by Settings ("Test Linux shell") and android_capabilities.
+     * Runs the same prepare + probe as a server start and refreshes the stored status.
+     * Safe to call while the server is stopped; never starts the server.
+     */
+    internal fun probeLinuxLive(timeoutSeconds: Long = 20): String {
+        if (!config.linuxEnabled) return "Linux shell is off. Turn it on in Settings, then test again."
+        if (!linuxProbing.compareAndSet(false, true)) return "$linuxStatusText (a Linux probe is already running)"
+        return try {
+            val homeDir = File(context.filesDir, "home")
+            val workspace = serverWorkingDirectory(homeDir).apply { mkdirs() }
+            runCatching { LinuxShellPaths.removeStaleTmpLauncher(context.filesDir) }
+            val selection = LinuxShellSelector.select(
+                true,
+                prepare = { prepareLinuxCandidate(workspace) },
+                probe = { LinuxGuestProbe.probe(it, timeoutSeconds) },
+            )
+            synchronized(lifecycleLock) { linuxStatusText = selection.status }
+            appendLog("Linux shell test: ${selection.status}")
+            selection.status
+        } catch (error: Exception) {
+            val status = "Linux shell test failed (${LinuxShellSelector.sanitizeReason(error.message)}); using the Android shell"
+            synchronized(lifecycleLock) { linuxStatusText = status }
+            status
+        } finally {
+            linuxProbing.set(false)
+        }
+    }
+
+    /** Write the opt-in project goal file for the instructions overlay, or remove it when disabled. */
+    private fun prepareProjectGoalFile(homeDir: File): String? {
+        val file = File(homeDir, ".config/opencode/android-goal.md")
+        val goal = config.projectGoal
+        if (!config.projectGoalEnabled || goal.isBlank()) {
+            runCatching {
+                if (file.isFile && !Files.isSymbolicLink(file.toPath())) Files.delete(file.toPath())
+            }
+            return null
+        }
+        val parent = file.parentFile ?: return null
+        if (!parent.isDirectory) parent.mkdirs()
+        file.writeText(goal + "\n")
+        return file.absolutePath
+    }
 
     @Volatile
     private var startedAt: Long = 0

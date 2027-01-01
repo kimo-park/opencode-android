@@ -22,6 +22,7 @@ import androidx.appcompat.app.AppCompatActivity
 import ai.opencode.android.util.LogRedactor
 import ai.opencode.android.util.Diagnostics
 import ai.opencode.android.server.OcServerService
+import ai.opencode.android.server.LinuxCleanup
 import ai.opencode.android.server.LinuxInstallCoordinator
 import ai.opencode.android.server.ServerConfig
 import ai.opencode.android.server.ServerConstants
@@ -47,6 +48,9 @@ class SettingsActivity : AppCompatActivity() {
     private var linuxCancelButton: Button? = null
     private var linuxShellButton: Button? = null
     private var linuxDnsButton: Button? = null
+    private var linuxTestButton: Button? = null
+    private var linuxCleanupButton: Button? = null
+    private var goalInput: EditText? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private val refreshRunnable = object : Runnable {
@@ -127,6 +131,31 @@ class SettingsActivity : AppCompatActivity() {
             ) { on -> config.searchableHistory = on },
         )
 
+        // Opt-in project goal/brief, injected into new sessions as instructions.
+        root.addView(TextView(this).apply {
+            text = "Project goal (for new sessions)"
+            textSize = 15f
+            setPadding(0, 24, 0, 8)
+        })
+        goalInput = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 3
+            hint = "Example: Build a static website for X; prefer simple tools; always run tests before finishing."
+            setText(config.projectGoal)
+        }
+        root.addView(goalInput!!)
+        root.addView(
+            switchRow(
+                "Inject project goal into new sessions",
+                config.projectGoalEnabled,
+                "Your text is added to new OpenCode sessions as instructions after a server restart. Existing sessions are not edited.",
+            ) { on -> config.projectGoalEnabled = on },
+        )
+        root.addView(buttonRow("Save project goal") {
+            config.projectGoal = goalInput?.text?.toString().orEmpty()
+            android.widget.Toast.makeText(this, "Saved. Applies to new sessions after a server restart.", android.widget.Toast.LENGTH_LONG).show()
+        })
+
         // Linux remains experimental and is hidden in builds without the native components.
         val nativeDir = File(applicationInfo.nativeLibraryDir)
         if (android.os.Build.SUPPORTED_ABIS.contains("arm64-v8a") &&
@@ -185,6 +214,54 @@ class SettingsActivity : AppCompatActivity() {
                         config.linuxDirectDns = enabling
                         refresh()
                     }.show()
+            }.also { root.addView(it) }
+            linuxTestButton = button("Test Linux shell") {
+                val controller = OcServerService.controller(this)
+                when {
+                    controller == null -> android.widget.Toast.makeText(this, "Start the OpenCode server first, then test", android.widget.Toast.LENGTH_LONG).show()
+                    !config.linuxEnabled -> android.widget.Toast.makeText(this, "Enable the Linux shell first, then test", android.widget.Toast.LENGTH_LONG).show()
+                    else -> {
+                        linuxTestButton?.isEnabled = false
+                        android.widget.Toast.makeText(this, "Testing Linux shell…", android.widget.Toast.LENGTH_SHORT).show()
+                        Thread {
+                            val result = controller.probeLinuxLive()
+                            handler.post {
+                                AlertDialog.Builder(this)
+                                    .setTitle("Linux shell test")
+                                    .setMessage(result)
+                                    .setPositiveButton("OK", null)
+                                    .show()
+                                refresh()
+                            }
+                        }.start()
+                    }
+                }
+            }.also { root.addView(it) }
+            linuxCleanupButton = button("Clean Linux temp & apt cache") {
+                Thread {
+                    val preview = LinuxCleanup.preview(filesDir)
+                    handler.post {
+                        AlertDialog.Builder(this)
+                            .setTitle("Clean Linux temp and APT cache?")
+                            .setMessage(
+                                "Guest temp (/tmp): ${Formatter.formatFileSize(this, preview.tmpBytes)} in ${preview.tmpFiles} files\n" +
+                                    "APT archives cache: ${Formatter.formatFileSize(this, preview.aptBytes)} in ${preview.aptFiles} files\n\n" +
+                                    "Only these generated files are deleted. Your projects, installed programs and settings are kept. Running Linux commands may be interrupted if they use temp files."
+                            )
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Clean up") { _, _ ->
+                                Thread {
+                                    val result = LinuxCleanup.clean(filesDir)
+                                    handler.post {
+                                        var msg = "Cleaned ${result.deletedFiles} files (${Formatter.formatFileSize(this, result.deletedBytes)})"
+                                        if (result.failures > 0) msg += "; ${result.failures} could not be deleted"
+                                        android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show()
+                                        refresh()
+                                    }
+                                }.start()
+                            }.show()
+                    }
+                }.start()
             }.also { root.addView(it) }
         }
 
@@ -314,6 +391,8 @@ class SettingsActivity : AppCompatActivity() {
             linuxShellButton?.isEnabled = !running && (installed || config.linuxEnabled)
             linuxDnsButton?.text = if (config.linuxDirectDns) "Turn direct Linux DNS off" else "Allow direct Linux DNS"
             linuxDnsButton?.isEnabled = !running && (config.linuxEnabled || config.linuxDirectDns)
+            linuxTestButton?.isEnabled = !running && (installed || config.linuxEnabled)
+            linuxCleanupButton?.isEnabled = !running && installed
         }
     }
 

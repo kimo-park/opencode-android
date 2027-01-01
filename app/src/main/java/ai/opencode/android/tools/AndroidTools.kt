@@ -26,6 +26,7 @@ import ai.opencode.android.FileTransferPolicy
 import ai.opencode.android.OcApp
 import ai.opencode.android.MainActivity
 import ai.opencode.android.server.OcServerService
+import ai.opencode.android.server.ServerConfig
 import ai.opencode.android.util.Diagnostics
 import ai.opencode.android.R
 import org.json.JSONArray
@@ -233,7 +234,15 @@ internal class AndroidTools(private val context: Context) : AutoCloseable {
         val nativeDir = File(context.applicationInfo.nativeLibraryDir)
         fun present(name: String): String = if (File(nativeDir, name).isFile) "present; execution not checked" else "not found"
         val root = File(context.filesDir, "home/workspace")
-        val linuxStatus = OcServerService.controller(context)?.linuxStatus() ?: "Linux shell status unavailable"
+        val serverConfig = ServerConfig.get(context)
+        val linuxController = OcServerService.controller(context)
+        // Live status: when Linux is enabled, probe the guest now (bounded timeout)
+        // instead of only repeating the result of the last server start.
+        val linuxStatus = when {
+            serverConfig.linuxEnabled && linuxController != null -> linuxController.probeLinuxLive()
+            serverConfig.linuxEnabled -> "Linux shell status unavailable (server not running)"
+            else -> linuxController?.linuxStatus() ?: "Linux shell is off"
+        }
         return McpProtocol.Result(listOf(
             "Execution environment: standalone Android app, ABI ${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}",
             "Bun runtime: ${present("libocbun.so")}", "Search (ripgrep): ${present("libocrg.so")}",
